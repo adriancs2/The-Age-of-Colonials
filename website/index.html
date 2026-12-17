@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Age of Colonials | Play the Battle Simulator (WASM, Phase 1)</title>
+  <meta name="description" content="The Age of Colonials: an in-land colonial battle simulator, playable free in your browser via WebAssembly. No sign-in, no server, no tracking — everything stays in your browser's localStorage/IndexedDB.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%231e1a15'/%3E%3Cpolygon points='10,2 18,10 10,18 2,10' fill='%2361783d' stroke='%23bd994c' stroke-width='1.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles-v2.css">
+</head>
+<body>
+  <section class="hero-poster" id="overview">
+    <header class="hero-nav">
+      <div class="wrap header-inner">
+        <a class="brand" href="index.html">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20">
+              <polygon points="10,2 18,10 10,18 2,10" fill="#61783d" stroke="#bd994c" stroke-width="1.5"/>
+            </svg>
+          </span>
+          <span>
+            <span class="brand-title">The Age of Colonials</span>
+            <span class="brand-domain">ageofcolonials.com</span>
+          </span>
+        </a>
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="#overview" class="active">Overview</a>
+          <a href="play/index.html">Play Now</a>
+          <a href="#how-to-play">How to Play</a>
+          <a href="#rules">Rules</a>
+          <a href="#nations">Nations</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="hero-scrim" aria-hidden="true"></div>
+
+    <div class="wrap hero-content">
+      <div class="hero-copy">
+        <div class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          Phase 1 Preview &mdash; In-Land Battle Simulator, Free In Your Browser
+        </div>
+        <h1>Command Colonial Armies in a Browser-Based Tactical Battle Sim.</h1>
+        <p class="hero-sub">
+          This is <strong>Phase 1</strong> of The Age of Colonials: a standalone in-land colonial battle simulation,
+          built in Rust and compiled to WebAssembly so it runs directly in your browser &mdash; no install, no account.
+          Deploy infantry, cavalry, and field artillery on a grid battlefield, fight under fog of war, and watch
+          blind artillery fire punish anyone camping out of sight. The full campaign layer (settlements, supply,
+          the strategic map) is a later phase and is not part of this build.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" id="btn-play-now" href="play/index.html">&#9658; Play Now</a>        </div>
+        <ul class="pill-list">
+          <li>100% Client-Side WASM</li>
+          <li>No Sign-In, No Account</li>
+          <li>No Online Database, No Server</li>
+        </ul>
+      </div>
+    </div>
+
+    <a class="scroll-cue" href="#play">Scroll to Learn More &darr;</a>
+  </section>
+
+  <main>
+    <section class="painted-section section-campaign" id="play">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>What's in Phase 1</h2>
+          <p>What you can play today, and what's planned for later phases.</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <span class="card-tag">Phase 1 &middot; Available Now</span>
+            <h3>In-Land Colonial Battle Simulation</h3>
+            <p>
+              A self-contained tactical battle: pick two nations, pick (or randomize) an AI script for each side,
+              deploy your line, and fight it out on a grid battlefield. No map, no economy, no campaign &mdash;
+              just the fight itself.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Phase 1 &middot; Available Now</span>
+            <h3>Fog of War &amp; Blind Artillery Fire</h3>
+            <p>
+              Units you can't see are hidden, but artillery can still fire "blind" into likely enemy positions
+              at range, based on the controlling AI's doctrine. Camping out of line-of-sight no longer means
+              being safe from return fire.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Later Phase</span>
+            <h3>Strategic Map &amp; Two-Phase Planning</h3>
+            <p>
+              A future phase will add the full campaign layer: multi-turn marches, city building, and a planning
+              phase followed by simultaneous execution across the strategic map. Not part of this WASM build.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Later Phase</span>
+            <h3>Colonial Economy &amp; Supply Lines</h3>
+            <p>
+              Harbors, forts, wagons, and resource management (timber, metal, gold, food, powder) are planned for
+              a later phase once the tactical battle layer you're playing now is fully proven out.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="painted-section section-campaign" id="how-to-play" style="background:var(--bg-deep);">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>How to Play (Battle Simulator, Phase 1)</h2>
+          <p>Everything you need to know to fight your first battle.</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <span class="card-tag">The Grid</span>
+            <h3>Blocks, Not Tiles</h3>
+            <p>
+              The battlefield is a grid of <strong>blocks</strong> (each holding several soldiers). Team 1 starts at
+              the top, Team 2 at the bottom. Ranges, movement, and line-of-sight are all measured in blocks, and a
+              unit can't move into a block already held by the enemy.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Team Colors</span>
+            <h3>Red vs. Blue, Regardless of Nation</h3>
+            <p>
+              Whatever nations you pick, <strong>Team 1's cross-belts are always red</strong> and
+              <strong>Team 2's are always blue</strong>, so you can tell the sides apart at a glance even when
+              both armies wear similar uniforms.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Action Economy</span>
+            <h3>Move, Then Attack &mdash; Never the Reverse</h3>
+            <p>
+              Each unit may move and then attack in the same turn (if its action budget allows), but it can never
+              move <em>after</em> attacking. Artillery that moves this turn cannot also fire this turn. Every attack
+              also costs 1 point from your side's shared leadership pool.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Ranges</span>
+            <h3>Muskets, Carbines &amp; Cannon</h3>
+            <p>
+              Infantry (musket) and cavalry (carbine) fire into their own block or the next one over (range 0&ndash;1).
+              Cavalry can travel 2 blocks a turn; infantry and guns travel 1. <strong>Artillery only fires 2+ blocks
+              away</strong>, straight along its row or column &mdash; it can never hit the block right next to it.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Fog of War</span>
+            <h3>Artillery Can Fire at Any Blind Spot</h3>
+            <p>
+              Fog of war hides units you have no line of sight to &mdash; but artillery doesn't need to see a target
+              to shell it. Depending on its AI doctrine, a gun battery may drop blind fire onto a fixed back row,
+              a random pair of rear rows, or the enemy's front line, so hanging back out of sight is never completely
+              safe.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Volleys</span>
+            <h3>Concentrate Fire for a Bonus</h3>
+            <p>
+              A volley lets several units (any mix of infantry, cavalry or artillery) fire at the same target block
+              together. The more shooters join in, the higher the combined accuracy and damage &mdash; concentrating
+              fire is almost always better than splitting it.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Gunpowder</span>
+            <h3>One Army Reserve, Then Steel</h3>
+            <p>
+              Soldiers don't carry their own powder: every shot draws from the army's single gunpowder reserve, which
+              is never refilled. Once it can't pay for a shot, infantry switch to the bayonet and cavalry to the
+              saber, and the guns fall silent &mdash; see <a href="#rules">Battle Rules</a> below.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Setup Screen</span>
+            <h3>Pick Nations &amp; AI Scripts (or Randomize Both)</h3>
+            <p>
+              Before the battle starts, click each team's <strong>Nation</strong> and <strong>AI Script</strong>
+              buttons to open a picker &mdash; every nation, every AI style, plus a <strong>Random</strong> option
+              for each. The two teams can never share a nation: picking one the other side already has bumps that
+              side to a random different nation instead.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="painted-section section-campaign" id="rules">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Battle Rules</h2>
+          <p>The numbers behind every battle, using the default settings (all of them can be changed on the setup screen or in the Parameters panel).</p>
+        </div>
+
+        <div class="grid-2">
+          <article class="card">
+            <span class="card-tag">Turns</span>
+            <h3>Leadership Attacks</h3>
+            <p>
+              Teams take turns, Team 1 first; one turn number covers a move by both sides. Each turn a team gets
+              <strong>9 leadership attacks</strong> (Total attacks), refilled at the start of its turn. Every unit
+              that fires or strikes spends 1, and each unit attacks at most once per turn.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Movement</span>
+            <h3>How Far Units March</h3>
+            <p>
+              Cavalry travel up to <strong>2 blocks</strong> a turn; infantry and artillery <strong>1 block</strong>.
+              Units may attack after moving but never move after attacking, and a gun that moved cannot fire that turn.
+              Armies deploy in the two block rows at their own edge; anything not placed waits in reserve.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Gunpowder</span>
+            <h3>Total Gunpowder: 600 per Army</h3>
+            <p>
+              A musket shot costs <strong>1</strong>, a carbine shot <strong>1</strong>, a cannon shot
+              <strong>10</strong>, all drawn from the army's one reserve, which is never refilled. The
+              <em>gunpowder level</em> (1&ndash;4) sets artillery reach: <strong>6 / 7 / 8 / 9 blocks</strong>
+              (minimum 2, straight along its row or column).
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Food</span>
+            <h3>Total Food: 250 per Army</h3>
+            <p>
+              At the end of each of its turns, every soldier the army still has (on the field and in reserve) eats
+              <strong>1 food</strong>, whatever its type. A full army of 24 eats 24 a turn, so 250 food lasts about
+              10 turns; losses stretch it. When the food reaches 0, that army loses. Native armies live off the land: two soldiers share one ration.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Melee</span>
+            <h3>Bayonet &amp; Saber Without Powder</h3>
+            <p>
+              With no powder left, infantry and cavalry strike at close range (their own or the next block). A strike
+              <strong>never misses</strong> and does <strong>half</strong> the normal damage to infantry or cavalry
+              (at least 1) and <strong>80%</strong> to gun crews, rounded to the nearest whole number (.5 rounds up).
+              Units striking the same block together still earn the volley damage bonus.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-tag">Damage</span>
+            <h3>Offense Against Defense</h3>
+            <p>
+              Each hit does the attacker's offense minus the target's defense (at least 1), scaled by an accuracy roll
+              that falls off with distance. A volley of several units at one block adds accuracy and damage with every
+              extra shooter, up to +60%.
+            </p>
+          </article>
+        </div>
+
+        <h3 class="table-title">Soldier Stats by Level (HP / Offense / Defense)</h3>
+        <div class="table-wrap">
+          <table class="rules-table">
+            <thead><tr><th>Type</th><th>Level 1</th><th>Level 2</th><th>Level 3</th><th>Level 4</th></tr></thead>
+            <tbody>
+              <tr><td>Infantry</td><td>4 / 2 / 0</td><td>5 / 3 / 0</td><td>6 / 3 / 1</td><td>7 / 4 / 1</td></tr>
+              <tr><td>Cavalry</td><td>6 / 4 / 0</td><td>7 / 5 / 0</td><td>9 / 6 / 0</td><td>11 / 7 / 1</td></tr>
+              <tr><td>Artillery</td><td>3 / 4 / 0</td><td>4 / 5 / 0</td><td>5 / 6 / 0</td><td>6 / 8 / 0</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="table-title" id="victory">Victory &amp; Defeat</h3>
+        <div class="table-wrap">
+          <table class="rules-table">
+            <thead><tr><th>An army loses when&hellip;</th><th>Shown in the result window as</th></tr></thead>
+            <tbody>
+              <tr><td>Every one of its soldiers is killed (reserves included)</td><td>&ldquo;Every soldier of Team 2 was killed.&rdquo;</td></tr>
+              <tr><td>Only artillery is left and its gunpowder can't pay for one cannon shot (10). If both armies are stuck this way, the one that ran low first loses.</td><td>&ldquo;Team 1 ran out of gunpowder with only artillery left.&rdquo;</td></tr>
+              <tr><td>Its food reaches 0</td><td>&ldquo;Team 1 ran out of food.&rdquo;</td></tr>
+              <tr><td>Draw: both armies destroyed at once, or turn 200 is passed</td><td>&ldquo;A draw&rdquo; with the reason</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hero-sub" style="margin-top:18px;">
+          Running out of gunpowder alone doesn't end the battle: as long as infantry or cavalry remain, they fight on
+          with bayonet and saber.
+        </p>
+      </div>
+    </section>
+
+    <section class="painted-section section-nations" id="nations">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Ten Playable Colonial Nations</h2>
+          <p>
+            Select a nation for each team before the battle begins &mdash; or let the picker's Random option choose
+            for you. Each nation carries its own flat modifiers to a soldier's hit points, offense and defense, so
+            the same battle plays a little differently depending who's fighting.
+          </p>
+        </div>
+
+        <div class="grid-3">
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#ede8d9"/>
+                <line x1="0" y1="0" x2="52" y2="34" stroke="#b3241f" stroke-width="5"/>
+                <line x1="52" y1="0" x2="0" y2="34" stroke="#b3241f" stroke-width="5"/>
+              </svg>
+              <div>
+                <h3>Spain</h3>
+                <span class="nation-role">Balanced Veteran</span>
+              </div>
+            </div>
+            <p>Tercio discipline: a steady, balanced line infantry with no glaring weakness.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="26" height="34" fill="#1f3880"/>
+                <rect x="26" width="26" height="34" fill="#ede8d9"/>
+                <circle cx="26" cy="17" r="7" fill="#cca640"/>
+              </svg>
+              <div>
+                <h3>Portugal</h3>
+                <span class="nation-role">Fortified Garrison</span>
+              </div>
+            </div>
+            <p>Colonial garrison doctrine: a defensive edge that rewards holding ground.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#1f3880"/>
+                <line x1="0" y1="0" x2="52" y2="34" stroke="#ede8d9" stroke-width="6"/>
+                <line x1="52" y1="0" x2="0" y2="34" stroke="#ede8d9" stroke-width="6"/>
+                <rect x="22" width="8" height="34" fill="#ede8d9"/>
+                <rect y="13" width="52" height="8" fill="#ede8d9"/>
+                <rect x="24" width="4" height="34" fill="#b3241f"/>
+                <rect y="15" width="52" height="4" fill="#b3241f"/>
+              </svg>
+              <div>
+                <h3>Great Britain</h3>
+                <span class="nation-role">Volley-Fire Doctrine</span>
+              </div>
+            </div>
+            <p>Disciplined volley fire: a clear offensive edge from drilled musketry.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#ede8d9"/>
+                <circle cx="16" cy="12" r="3.2" fill="#cca640"/>
+                <circle cx="36" cy="12" r="3.2" fill="#cca640"/>
+                <circle cx="26" cy="23" r="3.2" fill="#cca640"/>
+              </svg>
+              <div>
+                <h3>France</h3>
+                <span class="nation-role">Large, Aggressive Armies</span>
+              </div>
+            </div>
+            <p>Large, aggressive armies: more hit points and a strong offensive push.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="11.5" fill="#e07a1f"/>
+                <rect y="11.5" width="52" height="11" fill="#ede8d9"/>
+                <rect y="22.5" width="52" height="11.5" fill="#1f3880"/>
+              </svg>
+              <div>
+                <h3>Dutch Republic</h3>
+                <span class="nation-role">Trade-Funded Fortification</span>
+              </div>
+            </div>
+            <p>Trade-funded fortification over offense: tougher to kill, softer to attack with.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#b3241f"/>
+                <rect x="14" width="8" height="34" fill="#ede8d9"/>
+                <rect y="13" width="52" height="8" fill="#ede8d9"/>
+              </svg>
+              <div>
+                <h3>Denmark-Norway</h3>
+                <span class="nation-role">Naval Infantry</span>
+              </div>
+            </div>
+            <p>Naval infantry tradition: a modest, reliable offensive edge.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#1d4f91"/>
+                <rect x="14" width="8" height="34" fill="#f5c400"/>
+                <rect y="13" width="52" height="8" fill="#f5c400"/>
+              </svg>
+              <div>
+                <h3>Sweden</h3>
+                <span class="nation-role">Carolean Shock Tactics</span>
+              </div>
+            </div>
+            <p>Carolean shock tactics: hits hard, but thinner-skinned than most.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#ede8d9"/>
+                <rect x="22" width="8" height="34" fill="#15110d"/>
+                <rect y="13" width="52" height="8" fill="#15110d"/>
+              </svg>
+              <div>
+                <h3>Prussia</h3>
+                <span class="nation-role">Frederician Drill</span>
+              </div>
+            </div>
+            <p>Frederician drill: elite all-around soldiers, strong on both offense and defense.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="11.33" fill="#ede8d9"/>
+                <rect y="11.33" width="52" height="11.33" fill="#1f3880"/>
+                <rect y="22.67" width="52" height="11.33" fill="#b3241f"/>
+              </svg>
+              <div>
+                <h3>Russia</h3>
+                <span class="nation-role">Huge Manpower</span>
+              </div>
+            </div>
+            <p>Huge manpower and stubborn defense, at the cost of a blunter offense.</p>
+          </article>
+
+          <article class="card nation-card">
+            <div class="nation-top">
+              <svg class="flag-svg" viewBox="0 0 52 34" aria-hidden="true">
+                <rect width="52" height="34" fill="#8c6642"/>
+                <polygon points="16,7 13,27 19,27" fill="#ede8d9"/>
+                <polygon points="26,7 23,27 29,27" fill="#b3241f"/>
+                <polygon points="36,7 33,27 39,27" fill="#ede8d9"/>
+              </svg>
+              <div>
+                <h3>Native</h3>
+                <span class="nation-role">Skirmish-Trained</span>
+              </div>
+            </div>
+            <p>Skirmish-trained and lightly armored: a fast, offense-leaning raiding force.</p>
+          </article>
+        </div>
+
+        <h3 class="table-title" id="nation-modifiers">Nation Battle Modifiers</h3>
+        <p class="hero-sub">HP, offense and defense changes apply to every soldier of that nation, on top of the level stats above.</p>
+        <div class="table-wrap">
+          <table class="rules-table nation-table">
+            <thead><tr><th>Nation</th><th>Doctrine and Remarks</th></tr></thead>
+            <tbody>
+              <tr><td>Spain</td><td>Tercio discipline: balanced veteran line infantry. <span class="mods">Offense +1, defense +1</span></td></tr>
+              <tr><td>Portugal</td><td>Fortified colonial garrisons. <span class="mods">Defense +1</span></td></tr>
+              <tr><td>Britain</td><td>Volley-fire doctrine. <span class="mods">Offense +1</span></td></tr>
+              <tr><td>France</td><td>Large armies and the best guns in Europe. <span class="mods">HP +1, artillery damage +15%</span></td></tr>
+              <tr><td>Dutch Republic</td><td>Trade-funded fortification over offense. <span class="mods">Offense &minus;1, defense +2</span></td></tr>
+              <tr><td>Denmark-Norway</td><td>Naval infantry, modest offensive edge. <span class="mods">Offense +1</span></td></tr>
+              <tr><td>Sweden</td><td>Carolean shock tactics: cold-steel charges, but thin-skinned. <span class="mods">Offense +2, defense &minus;1, bayonet/saber damage 75% (100% against gun crews)</span></td></tr>
+              <tr><td>Prussia</td><td>Frederician drill: elite all-around. <span class="mods">Offense +2, defense +1</span></td></tr>
+              <tr><td>Russia</td><td>Huge manpower, stubborn defense, massed guns, blunt attack. <span class="mods">HP +2, offense &minus;1, defense +2, artillery damage +10%</span></td></tr>
+              <tr><td>Native</td><td>Skirmish-trained, lightly armored, lives off the land. <span class="mods">Defense &minus;1, 2 soldiers eat 1 food, wounded soldiers recover 1 HP every 2 turns, bayonet/saber damage 75% (100% against gun crews)</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="hero-sub" style="margin-top:28px;">
+          Nation stat modifiers are a first design pass, not a historical simulation &mdash; expect them to be
+          retuned as the battle simulator gets more playtesting.
+        </p>
+
+      </div>
+    </section>
+
+    <section class="painted-section section-campaign" id="credits" style="background:var(--bg-deep);">
+      <div class="wrap">
+        <div class="section-head">
+          <h2>Credits</h2>
+        </div>
+        <div class="table-wrap credits-wrap">
+          <table class="rules-table credits-table">
+            <tbody>
+              <tr><th scope="row">Director</th><td>adriancs</td></tr>
+			  <tr><th scope="row">Research Assistant</th><td>Gemini 4 Neon &middot; Gemini 4 Hydrogen &middot; Opus 5.5 &middot; Sonnet 5.5</td></tr>
+              <tr><th scope="row">Tech Stack</th><td>Rust &rarr; Windows native app (EXE) &middot; Rust &rarr; WebAssembly (WASM)</td></tr>
+			  <tr><th scope="row">Tools</th><td>Claude Desktop &middot; Google Antigravity &middot; mcp-browser</td></tr>
+              <tr><th scope="row">Programming</th><td>Opus 5.5, Gemini 4 Neon, Sonnet 5.5</td></tr>
+              <tr><th scope="row">Visual Art Programming</th><td>Opus 5.5 &middot; Gemini 4 Neon</td></tr>
+              <tr><th scope="row">Music</th><td>Google Flow Music &middot; automated by Gemini 4 Neon and Opus 5.5</td></tr>
+              <tr><th scope="row">Website</th><td>Gemini 4 Neon &middot; Opus 5.5</td></tr>
+              <tr><th scope="row">Website Arts</th><td>Google Nano Banana 3 &middot; automated by Gemini 4 Neon</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>The Age of Colonials (ageofcolonials.com) &middot;</div>
+      <div class="footer-links">
+        <a href="#overview">Top</a>
+		<a href="https://github.com/adriancs2/The-Age-of-Colonials">Github</a>
+        <a href="privacy-policy.html">Privacy Policy</a>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

@@ -1,0 +1,8 @@
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-L", "native=linklibs"]
+
+# macroquad's "audio" feature (quad-snd) calls JS-provided audio_* functions that only exist once
+# mq_js_bundle.js is loaded in the browser; at link time they're still undefined externs, so the
+# wasm linker needs to leave them as imports instead of erroring.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-args=--allow-undefined"]

@@ -1,0 +1,28 @@
+# Rust build output
+/target/
+
+# Personal settings and play data (each player's own, created on first run)
+/battle_params.ini
+/battle_sounds.ini
+/engine_params.ini
+/settings.ini
+/battle_logs/
+/saves/
+/battles/
+/sounds/battle-music/music.ini
+
+# Local tooling (paths on the developer's own machine)
+/.mcp.json
+/.claude/
+
+# Source MP3s the game doesn't load (it plays the .ogg copies)
+/sounds/mp3/
+/sounds/battle-music/backup/
+
+# Editors and OS clutter
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store

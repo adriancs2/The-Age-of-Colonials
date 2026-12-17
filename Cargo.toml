@@ -1,0 +1,22 @@
+[package]
+name = "age_of_colonials"
+version = "0.1.0"
+edition = "2021"
+default-run = "age_of_colonials"
+
+[[bin]]
+name = "war-model-showcase"
+path = "src/bin/war_model_showcase.rs"
+
+[dependencies]
+macroquad = { version = "0.4", features = ["audio"] }
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"
+# only to switch on JPEG decoding in macroquad's own `image` dependency (battle wallpaper)
+image = { version = "0.24", default-features = false, features = ["jpeg"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

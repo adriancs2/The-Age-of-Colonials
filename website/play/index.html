@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Play &mdash; The Age of Colonials (Battle Simulator, Phase 1)</title>
+  <meta name="description" content="Play The Age of Colonials battle simulator directly in your browser. No install, no account, no server.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%231e1a15'/%3E%3Cpolygon points='10,2 18,10 10,18 2,10' fill='%2361783d' stroke='%23bd994c' stroke-width='1.5'/%3E%3C/svg%3E">
+  <style>
+    :root { --bg: #120f0c; --gold: #c7a252; --gold-bright: #e0be70; --text: #efe9da; --dim: #c3baa7; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: Georgia, "Times New Roman", Times, serif; }
+    .bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 16px; background: #0b0907; border-bottom: 1px solid rgba(199,162,82,0.35);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 0.86rem;
+    }
+    .bar a { color: var(--gold-bright); text-decoration: none; }
+    .bar a:hover { text-decoration: underline; }
+    #status {
+      padding: 8px 16px; background: #18140f; color: var(--dim);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem;
+      border-bottom: 1px solid rgba(199,162,82,0.2);
+    }
+    #stage { position: relative; width: 100%; height: calc(100vh - 78px); background: #0b0907; }
+    canvas#glcanvas {
+      display: block; width: 100%; height: 100%; outline: none;
+      background: #0b0907;
+    }
+    #err {
+      display: none; position: absolute; inset: 0; padding: 24px; overflow: auto;
+      background: rgba(11,9,7,0.95); color: #f2a; white-space: pre-wrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <a href="../index.html">&larr; The Age of Colonials</a>
+    <span>Battle Simulator &middot; Phase 1 &middot; WASM</span>
+    <a href="../index.html#how-to-play" id="howtoplay-link">How to Play</a>
+  </div>
+  <div id="status">Loading battle.wasm&hellip;</div>
+  <div id="stage">
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="err"></div>
+  </div>
+
+  <script src="mq_js_bundle.js"></script>
+  <script>
+    // Settings storage for battle.wasm (src/bin/battle/storage.rs): parameters, sound and
+    // music choices are kept in this browser's localStorage under "aoc:<file name>".
+    miniquad_add_plugin({
+      name: "aoc_storage",
+      version: 1,
+      on_init: function () {},
+      register_plugin: function (importObject) {
+        var enc = new TextEncoder(), dec = new TextDecoder();
+        function str(ptr, len) { return dec.decode(new Uint8Array(wasm_memory.buffer, ptr, len)); }
+        function get(kp, kl) { try { return localStorage.getItem("aoc:" + str(kp, kl)); } catch (e) { return null; } }
+        importObject.env.aoc_ls_len = function (kp, kl) {
+          var v = get(kp, kl);
+          return v === null ? -1 : enc.encode(v).length;
+        };
+        importObject.env.aoc_ls_get = function (kp, kl, dst, cap) {
+          var v = get(kp, kl);
+          if (v === null) return -1;
+          var b = enc.encode(v);
+          new Uint8Array(wasm_memory.buffer, dst, cap).set(b.subarray(0, cap));
+          return b.length;
+        };
+        importObject.env.aoc_ls_set = function (kp, kl, vp, vl) {
+          try { localStorage.setItem("aoc:" + str(kp, kl), str(vp, vl)); return 1; } catch (e) { return 0; }
+        };
+      }
+    });
+  </script>
+  <script>
+    (function () {
+      var statusEl = document.getElementById("status");
+      var errEl = document.getElementById("err");
+      var canvas = document.getElementById("glcanvas");
+
+      function showError(msg) {
+        statusEl.textContent = "Failed to start: " + msg;
+        errEl.style.display = "block";
+        errEl.textContent = String(msg);
+      }
+
+      window.addEventListener("error", function (e) {
+        showError(e.message || e.error || "unknown error");
+      });
+
+      canvas.addEventListener("mousedown", function () { canvas.focus(); });
+      canvas.focus();
+
+      try {
+        load("battle.wasm");
+        statusEl.textContent = "battle.wasm loading… click the canvas once if controls don't respond.";
+        setTimeout(function () {
+          if (statusEl.textContent.indexOf("loading") !== -1) {
+            statusEl.textContent = "battle.wasm running (click the canvas to focus keyboard input).";
+          }
+        }, 1500);
+      } catch (e) {
+        showError(e && e.message ? e.message : e);
+      }
+    })();
+  </script>
+</body>
+</html>
