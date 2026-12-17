@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Privacy Policy | The Age of Colonials (ageofcolonials.com)</title>
-  <meta name="description" content="Privacy Policy for The Age of Colonials (ageofcolonials.com): track nothing, trace nothing, collect nothing. No sign-in, no online database, local browser IndexedDB saves only.">
+  <meta name="description" content="Privacy Policy for The Age of Colonials (ageofcolonials.com): no sign-in, no online database, no tracking cookies; anonymous, cookie-free visit statistics by Cloudflare Web Analytics; game saves stay in your browser.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' fill='%231e1a15'/%3E%3Cpolygon points='10,2 18,10 10,18 2,10' fill='%2361783d' stroke='%23bd994c' stroke-width='1.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -25,7 +25,7 @@
       <nav class="nav" aria-label="Primary navigation">
         <a href="index.html">Home</a>
         <a href="index.html#nations">Nations</a>
-        <a href="index.html#wasm">WASM &amp; Saves</a>
+        <a href="index.html#rules">Rules</a>
         <a href="privacy-policy.html" class="active">Privacy Policy</a>
       </nav>
     </div>
@@ -38,10 +38,13 @@
         Domain: ageofcolonials.com &middot; Effective Date: December 2026
       </div>
 
-      <h2>1. Zero Data Collection</h2>
+      <h2>1. What We Collect</h2>
       <p>
-        <strong>The Age of Colonials</strong> (hosted at <strong>ageofcolonials.com</strong>) runs strictly on your device as a client-side WebAssembly (WASM) application.
-        We do not collect, transmit, store, sell, or share any personal information or gameplay data: no analytics platforms, behavioral metrics, heatmaps, or crash telemetry; no advertising pixels, cross-site identifiers, browser fingerprinting, or tracking cookies; and we never ask for your name, email address, location, payment details, or any other personal identifier.
+        <strong>The Age of Colonials</strong> (hosted at <strong>ageofcolonials.com</strong>) runs on your device as a client-side WebAssembly (WASM) application.
+        We do not collect, sell, or share any personal information or gameplay data. We never ask for your name, email address, location, payment details, or any other personal identifier, and we use no advertising pixels, cross-site identifiers, heatmaps, crash telemetry, or tracking cookies.
+      </p>
+      <p>
+        The one exception is <strong>basic, anonymous visit statistics</strong> (see section 4): how many people visit the website and which pages they open, so we can see whether the game is being played.
       </p>
 
       <h2>2. No Sign-In, No Server, No Account</h2>
@@ -49,9 +52,9 @@
         The game engine has no sign-in system, user registration, cloud profile, or remote database of any kind. When you play the WebAssembly version, no account is created and nothing is ever uploaded to a server.
       </p>
 
-      <h2>3. Local Browser Storage (IndexedDB)</h2>
+      <h2>3. Local Browser Storage</h2>
       <p>
-        All campaign progress, save slots, battle configurations, and preferences are written exclusively to your browser's own local storage (IndexedDB and standard site storage) on your device.
+        Battle settings, sound and music preferences, and any future save slots are written only to your browser's own site storage (localStorage, and IndexedDB for future features) on your device.
       </p>
       <ul>
         <li>This data never leaves your browser unless you explicitly export or back it up yourself.</li>
@@ -59,9 +62,25 @@
         <li>You remain in full control of your data and can delete it at any time by clearing site data for <strong>ageofcolonials.com</strong> in your browser settings.</li>
       </ul>
 
-      <h2>4. Third-Party Scripts &amp; External Requests</h2>
+      <h2>4. Hosting and Basic Analytics (Cloudflare)</h2>
       <p>
-        This website uses zero external font CDNs or third-party advertising networks. Static assets (HTML, CSS, and WebAssembly binaries) are served directly so your browser does not need to phone home to third-party trackers.
+        The website and game files are hosted on <strong>Cloudflare Pages</strong>. Like any web host, Cloudflare receives the technical details needed to deliver a page (such as your IP address and browser type) and may keep them briefly in its security and delivery logs.
+      </p>
+      <p>
+        We use <strong>Cloudflare Web Analytics</strong> to count visits. Its small script reports:
+      </p>
+      <ul>
+        <li>the page visited and the page you came from (referrer);</li>
+        <li>your browser, operating system and device type, and your country;</li>
+        <li>page load timing.</li>
+      </ul>
+      <p>
+        Cloudflare Web Analytics sets <strong>no cookies</strong>, uses no local storage, does not fingerprint your browser, and does not build a profile of you across websites. We only see totals (for example, "120 visits from 9 countries this week"), never individual visitors.
+        Cloudflare's own handling of this data is described in the <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare Privacy Policy</a>.
+        If you block the script (for example with a content blocker), the website and game work exactly the same.
+      </p>
+      <p>
+        Apart from Cloudflare, the website uses no external font CDNs, advertising networks, or other third-party scripts. The game makes no network requests of its own except to download its files (music and sound effects) from this website.
       </p>
 
       <h2>5. Fullscreen Display Mode</h2>
@@ -72,12 +91,13 @@
 
       <h2>6. Children's Privacy</h2>
       <p>
-        Because we collect no personal information from anyone, we do not knowingly or unknowingly collect personal data from children or any visitor.
+        We collect no personal information from anyone, including children. The anonymous visit statistics described in section 4 cannot identify any visitor.
       </p>
 
       <h2>7. Updates to This Policy</h2>
       <p>
-        If future optional features ever change how data is handled (for example, if an optional online mode is ever introduced in the future), this Privacy Policy will be updated before those features go live so you always know what runs locally versus online.
+        If future features change how data is handled (for example, if an optional online mode is ever introduced), this Privacy Policy will be updated before those features go live so you always know what runs locally versus online.
+        Last updated: December 2026 (added Cloudflare hosting and Web Analytics).
       </p>
 
       <div style="margin-top: 28px;">
@@ -88,7 +108,7 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <div>The Age of Colonials (ageofcolonials.com) &middot; Track Nothing, Trace Nothing, Collect Nothing</div>
+      <div>The Age of Colonials (ageofcolonials.com)</div>
       <div class="footer-links">
         <a href="index.html">Home</a>
         <a href="privacy-policy.html">Privacy Policy</a>
