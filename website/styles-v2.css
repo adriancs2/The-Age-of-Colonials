@@ -676,7 +676,7 @@ h1 {
 .nation-table td:nth-child(2), .nation-table th:nth-child(2) { text-align: left; width: auto; }
 
 /* Videos */
-.video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+.video-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .video-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .video-frame { position: relative; aspect-ratio: 16 / 9; border-bottom: 1px solid var(--gold-soft); background: #000; }
 .video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
