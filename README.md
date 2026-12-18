@@ -69,13 +69,15 @@ cargo test --lib
 | Role | |
 |---|---|
 | Director | adriancs |
-| Tech Stack | Rust → Windows native app (EXE) · Rust → WebAssembly (WASM) |
-| Lead Programming | Opus 5.5 |
-| Assistant Programming | Sonnet 5.5 · Gemini 4 Neon |
+| Research Assistant | Gemini 4 Neon · Gemini 4 Hydrogen · Opus 5.5 · Sonnet 5.5 |
+| Tech Stack | Rust → Windows native app (EXE) · Rust → WebAssembly (WASM) · Plain HTML, CSS & JavaScript (Website) |
+| Tools | Claude Desktop · Google Antigravity · mcp-browser |
+| Programming | Opus 5.5, Gemini 4 Neon, Sonnet 5.5 |
 | Visual Art Programming | Opus 5.5 · Gemini 4 Neon |
-| Music | Google Flow Music · prompts by Gemini 4 Neon and Opus 5.5 |
+| Music | Google Flow Music · automated by Gemini 4 Neon and Opus 5.5 |
+| Sound Effects | [Myinstants](https://www.myinstants.com/) · [Pixabay](https://pixabay.com/) |
 | Website | Gemini 4 Neon · Opus 5.5 |
-| Website Arts | Gemini 4 Neon · Google Nano Banana 3 |
+| Website Arts | Google Nano Banana 3 · automated by Gemini 4 Neon |
 
 ## License
 
