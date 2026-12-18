@@ -26,3 +26,6 @@
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# itch.io page screenshots (marketing material, kept locally)
+/screenshots/

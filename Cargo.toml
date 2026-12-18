@@ -2,6 +2,7 @@
 name = "age_of_colonials"
 version = "0.1.0"
 edition = "2021"
+license = "Unlicense"
 default-run = "age_of_colonials"
 
 [[bin]]

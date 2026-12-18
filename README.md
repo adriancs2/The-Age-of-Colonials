@@ -79,4 +79,13 @@ cargo test --lib
 
 ## License
 
-Not chosen yet. Until a license is added, all rights are reserved.
+**Public domain**, under [The Unlicense](LICENSE): use, copy, modify, publish or sell any of
+it, for any purpose, with no conditions and no attribution required. This covers the code, the
+game's sounds, music and art, the website and the documents in this repository.
+
+Exceptions (they keep their own licenses):
+
+- `assets/fonts/PTSerif-Regular.ttf`: PT Serif by ParaType, under the SIL Open Font License 1.1
+  (see `assets/fonts/PTSerif-OFL.txt`).
+- The Rust libraries the game is built with (macroquad and others, listed in `Cargo.toml` /
+  `Cargo.lock`) are downloaded at build time and stay under their own licenses.
