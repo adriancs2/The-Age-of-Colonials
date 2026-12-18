@@ -71,7 +71,7 @@ pub struct Choice {
 
 impl Default for Choice {
     fn default() -> Self {
-        Choice { pick: [0; SLOTS.len()], random: true, enabled: true, volume: 0.8 }
+        Choice { pick: [0; SLOTS.len()], random: true, enabled: true, volume: 0.5 }
     }
 }
 
@@ -230,7 +230,7 @@ impl Sfx {
             match k {
                 "enabled" => c.enabled = v != "0",
                 "random" => c.random = v != "0",
-                "volume" => c.volume = v.parse::<f32>().unwrap_or(0.8).clamp(0.0, 1.0),
+                "volume" => c.volume = v.parse::<f32>().unwrap_or(0.5).clamp(0.0, 1.0),
                 _ => {
                     if let (Some(i), Ok(n)) = (SLOTS.iter().position(|s| *s == k), v.parse::<usize>()) {
                         c.pick[i] = n.clamp(1, VARIANTS) - 1;

@@ -48,7 +48,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg { nation: "random".into(), volume: 0.6, enabled: true, nation_max: 30.0, fade_out: 3.0, cut_early: 5.0 }
+        Cfg { nation: "random".into(), volume: 1.0, enabled: true, nation_max: 30.0, fade_out: 3.0, cut_early: 5.0 }
     }
 }
 
