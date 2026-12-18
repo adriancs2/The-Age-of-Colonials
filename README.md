@@ -1,5 +1,7 @@
 # The Age of Colonials
 
+![Game Cover Image - The Age of Colonials](https://raw.githubusercontent.com/adriancs2/The-Age-of-Colonials/refs/heads/main/website/hero-poster.jpg)
+
 A turn-based colonial-era battle game written in Rust. Two armies of infantry, cavalry and
 artillery meet on a grid of blocks: march, mass your fire into volleys, manage a shared gunpowder
 reserve and a food supply, and fight through the fog of war.
