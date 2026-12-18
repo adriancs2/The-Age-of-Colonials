@@ -677,5 +677,10 @@ h1 {
 
 /* Videos */
 .video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
-.video-frame { position: relative; aspect-ratio: 16 / 9; border: 1px solid rgba(189,153,76,.45); background: #000; }
+.video-card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.video-frame { position: relative; aspect-ratio: 16 / 9; border-bottom: 1px solid var(--gold-soft); background: #000; }
 .video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.video-meta { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.video-meta .card-tag { margin-bottom: 2px; }
+.video-meta h3 { margin: 0; font-size: 1.06rem; line-height: 1.35; }
+.video-link { margin-top: auto; padding-top: 8px; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 0.84rem; font-weight: 600; color: var(--gold-bright); align-self: flex-start; }
