@@ -288,6 +288,35 @@
           </table>
         </div>
 
+        <h3 class="table-title" id="volley">Volley Bonus (same for infantry, cavalry and artillery)</h3>
+        <p>
+          Every unit firing at the same block together counts as one shooter, whatever its arm. With <em>n</em>
+          shooters: accuracy bonus = 12 &times; ln(<em>n</em>) %, damage bonus = 25 &times; ln(<em>n</em>) %,
+          each capped at +60%. A unit firing alone gets no bonus, so three guns firing together hit harder than
+          the same three guns firing one by one.
+        </p>
+        <div class="table-wrap">
+          <table class="rules-table">
+            <thead><tr><th>Shooters in one volley</th><th>Accuracy bonus</th><th>Damage bonus</th><th>Output per shooter vs firing alone</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>+0%</td><td>+0%</td><td>1.00&times;</td></tr>
+              <tr><td>2</td><td>+8.3%</td><td>+17%</td><td>about 1.27&times;</td></tr>
+              <tr><td>3</td><td>+13.2%</td><td>+27%</td><td>about 1.44&times;</td></tr>
+              <tr><td>4</td><td>+16.6%</td><td>+35%</td><td>about 1.57&times;</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table class="rules-table">
+            <thead><tr><th>Arm</th><th>How a shot lands</th><th>What the volley bonus affects</th></tr></thead>
+            <tbody>
+              <tr><td>Infantry / cavalry (with powder)</td><td>Each unit hits one random enemy soldier in the block with its full damage</td><td>Accuracy and damage</td></tr>
+              <tr><td>Infantry / cavalry (bayonet / saber, no powder)</td><td>Never misses, half damage</td><td>Damage only</td></tr>
+              <tr><td>Artillery</td><td>All guns' output (damage &times; accuracy) is added up, then dropped point by point on random squares of the block; points on empty squares are lost</td><td>Accuracy and damage</td></tr>
+            </tbody>
+          </table>
+        </div>
+
         <h3 class="table-title" id="victory">Victory &amp; Defeat</h3>
         <div class="table-wrap">
           <table class="rules-table">

@@ -1,9 +1,14 @@
 //! Battle rules: parameters, units, movement, combat, greedy AI. No rendering here.
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+/// HashMap with a fixed hasher: iteration order is the same every run, so a seeded battle
+/// replays exactly (std's default hasher is randomly keyed per process).
+pub type HashMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<std::collections::hash_map::DefaultHasher>>;
 
 mod ai;
+mod memory;
+pub use memory::Memory;
 #[allow(unused_imports)]
-pub use ai::{ai_style_name, ai_style_valid, AI_STYLES, AI_STYLE_IDS};
+pub use ai::{ai_style_name, ai_style_valid, marshal_plan_name, AI_STYLES, AI_STYLE_IDS};
 
 pub const PARAMS_FILE: &str = "battle_params.ini";
 
@@ -106,8 +111,9 @@ pub const DEFAULTS: &[(&str, f32, &str)] = &[
     ("inf_acc_max", 110.0, "infantry accuracy roll max %"),
     ("cav_acc_min", 0.0, "cavalry accuracy roll min % (<=0 = miss)"),
     ("cav_acc_max", 120.0, "cavalry accuracy roll max %"),
-    ("art_acc_min", -30.0, "artillery accuracy roll min % (<=0 = miss)"),
+    ("art_acc_min", 80.0, "artillery accuracy roll min % (<=0 = miss)"),
     ("art_acc_max", 120.0, "artillery accuracy roll max %"),
+    ("art_slot_spread", 1.0, "1 = guns' summed output (dmg x accuracy) lands point by point on random squares of the block; points on empty squares are lost"),
     ("acc_falloff", 5.0, "accuracy % lost per extra block of distance"),
     ("volley_acc_bonus", 12.0, "volley accuracy % bonus coeff * ln(n) for n>=2"),
     ("volley_dmg_bonus", 0.25, "volley damage mult bonus coeff * ln(n) for n>=2"),
@@ -128,11 +134,14 @@ pub const DEFAULTS: &[(&str, f32, &str)] = &[
     ("fog_range", 2.0, "fog: vision range in blocks from any own unit"),
     ("t1_see_enemy", 0.0, "fog: 1 = human T1 sees enemy units in the fog"),
     ("t2_see_enemy", 0.0, "fog: 1 = human T2 sees enemy units in the fog"),
-    ("ai_attack_delay_ms", 300.0, "AI: pause after each attack / volley (ms)"),
+    ("ai_attack_delay_ms", 1000.0, "AI: gap after each attack / volley before the next action (ms); animations overlap"),
+    ("ai_move_delay_ms", 500.0, "AI: gap after each move before the next action (ms); animations overlap"),
     ("direct_hits", 1.0, "1 = each infantry/cavalry hits one random soldier with full damage"),
     ("random_spread", 1.0, "1 = each damage point hits a random soldier in the block"),
     ("deploy_rows", 6.0, "max deployment depth (squares)"),
     ("max_turns", 200.0, "turn limit before a draw"),
+    ("wounded_dmg_floor", 1.0, "damage x (floor + (1-floor) x health share): 1 = off, 0.5 = half-strength unit deals 75%, 0 = fully proportional"),
+    ("battle_log", 0.0, "desktop: 1 = save each battle's log to battle_logs/ (date-time file name)"),
     ("place_cost", 0.0, "reserve: leadership cost to place a reserve unit in battle"),
     ("place_acts_immediately", 1.0, "reserve: 1 = a placed unit may act the same turn"),
     ("place_per_turn", 0.0, "reserve: max placements per turn (0 = unlimited)"),
@@ -323,15 +332,33 @@ pub struct Battle {
     auto_turn: [u32; 2],
     /// Units each team started with (field + reserve), for the commit-loss check.
     start_count: [usize; 2],
-    /// Marshal AI: (turn, chosen plan) per team, so the plan is chosen once per turn.
-    ai_plan: [(u32, i32); 2],
+    /// Marshal AI: (turn, active tactical plan kind) per team, shown on the HUD.
+    pub ai_plan: [(u32, i32); 2],
+    /// Marshal AI: remaining queued steps of the currently voted multi-step candidate plan.
+    pub(crate) mx_queue: [Vec<ai::MxStep>; 2],
     /// Block where each team last actually saw an enemy, kept across turns of fog for the
     /// Marshal blind-fire doctrine (see `ai::ai_blind_target`).
     last_contact: [Option<(i32, i32)>; 2],
+    /// Marshal master strategy per team, voted once per battle by entropy: 0 = not voted yet,
+    /// 1 = screen 1 block away from the guns (a gap block in front), 2 = stay close to the guns.
+    pub(crate) mx_master: [u8; 2],
     /// Fog view: a copy that holds only what one team can see; actions taken on it are
     /// recorded in `acts` so they can be replayed on the real battle.
     fogged: bool,
     acts: Vec<Act>,
+    /// Per-team memory of what each side learned in the fog (see memory.rs).
+    pub mem: [Memory; 2],
+    /// Write per-side perspective logs (`views`); on only for the real battle in the window.
+    pub record: bool,
+    /// Perspective logs: what team 1 / team 2 could know.
+    pub views: [Vec<String>; 2],
+    view_mark: usize,
+    /// The current volley is blind fire: the shooters do not see what it hit.
+    blind_volley: bool,
+    /// Write the AI's reasons (`[AI]` lines) to the log; on only for the real battle.
+    pub explain: bool,
+    /// Units the AI decided to hold this turn (Marshal's checks), cleared at end of turn.
+    pub(crate) ai_hold: Vec<u32>,
 }
 
 /// Flat (hp, off, def) modifiers a nation's soldiers carry into every battle, layered on top of
@@ -409,7 +436,7 @@ impl Battle {
         let bh = p.i("block_h").max(1);
         let by_block = p.i("move_by_block") != 0;
         let range_blocks = p.i("range_in_blocks") != 0;
-        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], last_contact: [None, None], fogged: false, acts: vec![] };
+        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], last_contact: [None, None], mx_master: [0, 0], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
         let depth = p.i("deploy_rows").clamp(1, rows / 2);
         let mut id = 1;
         for team in [1u8, 2] {
@@ -604,7 +631,16 @@ impl Battle {
         }
     }
     pub fn damage(p: &Params, a: &Unit, d: &Unit) -> i32 {
-        (Self::stats(p, a.team, a.kind).1 + a.off_mod - Self::stats(p, d.team, d.kind).2 - d.def_mod).max(p.i("min_damage"))
+        let base = (Self::stats(p, a.team, a.kind).1 + a.off_mod - Self::stats(p, d.team, d.kind).2 - d.def_mod).max(p.i("min_damage"));
+        // a worn-down unit fires fewer muskets: damage x (floor + (1 - floor) x health share).
+        // Health share is against the level's base HP, capped at 1 (a nation's extra HP counts
+        // as a buffer before the unit weakens).
+        let floor = p.get("wounded_dmg_floor").clamp(0.0, 1.0);
+        if floor >= 1.0 {
+            return base;
+        }
+        let share = (a.hp.max(0) as f32 / Self::stats(p, a.team, a.kind).0.max(1) as f32).min(1.0);
+        ((base as f32 * (floor + (1.0 - floor) * share) + 0.5).floor() as i32).max(p.i("min_damage")).max(1)
     }
     fn pool(&self) -> i32 {
         self.pool[(self.active - 1) as usize]
@@ -665,9 +701,9 @@ impl Battle {
         let u = &self.units[i];
         let enemy_in = |b: (i32, i32)| self.units.iter().any(|v| v.team != u.team && squares_at(v.kind, v.x, v.y).any(|(sx, sy)| self.block_of(sx, sy) == b));
         let enters_enemy_block = |x: i32, y: i32| squares_at(u.kind, x, y).any(|(sx, sy)| enemy_in(self.block_of(sx, sy)));
-        let mut out = HashMap::new();
+        let mut out = HashMap::default();
         let mut q = VecDeque::new();
-        let mut seen = HashMap::new();
+        let mut seen = HashMap::default();
         seen.insert((u.x, u.y), 0);
         q.push_back((u.x, u.y));
         let dirs: &[(i32, i32)] = if p.i("diagonal") != 0 {
@@ -705,7 +741,7 @@ impl Battle {
         } else {
             &[(1, 0), (-1, 0), (0, 1), (0, -1)]
         };
-        let mut seen = HashMap::new();
+        let mut seen = HashMap::default();
         seen.insert(start, 0);
         let mut q = VecDeque::from([start]);
         while let Some(b) = q.pop_front() {
@@ -722,7 +758,7 @@ impl Battle {
                 q.push_back(n);
             }
         }
-        let mut out = HashMap::new();
+        let mut out = HashMap::default();
         for (b, c) in seen {
             if c == 0 {
                 continue;
@@ -781,7 +817,7 @@ impl Battle {
 
     pub fn do_move(&mut self, p: &Params, id: u32, x: i32, y: i32) -> Result<String, String> {
         let r = self.do_move_raw(p, id, x, y);
-        if r.is_ok() && self.fogged {
+        if r.is_ok() {
             self.acts.push(Act::Move(id, x, y));
         }
         r
@@ -790,6 +826,8 @@ impl Battle {
     fn do_move_raw(&mut self, p: &Params, id: u32, x: i32, y: i32) -> Result<String, String> {
         let i =self.idx(id).ok_or("no such unit")?;
         let cost = *self.reachable(p, i).get(&(x, y)).ok_or("square not reachable")?;
+        let foe = 3 - self.units[i].team;
+        let seen_before = self.record && self.sees(p, foe, &self.units[i]);
         let u = &mut self.units[i];
         u.x = x;
         u.y = y;
@@ -802,7 +840,16 @@ impl Battle {
         } else {
             format!("T{} {} #{} marches to ({x},{y})", u.team, u.kind.name(), u.id)
         };
+        let own = u.team;
         self.log.push(m.clone());
+        if self.record {
+            // the enemy learns of the march if it saw the unit before or after it
+            let foe_sees = seen_before || self.sees(p, foe, &self.units[i]);
+            let mut lines = [None, None];
+            lines[(own - 1) as usize] = Some(m.clone());
+            lines[(foe - 1) as usize] = foe_sees.then(|| m.clone());
+            self.view_tag(lines);
+        }
         Ok(m)
     }
 
@@ -817,7 +864,7 @@ impl Battle {
     /// each gun's damage instead hits every soldier in the block.
     pub fn do_volley(&mut self, p: &Params, ids: &[u32], target: u32) -> Result<String, String> {
         let r = self.do_volley_raw(p, ids, target);
-        if r.is_ok() && self.fogged {
+        if r.is_ok() {
             self.acts.push(Act::Volley(ids.to_vec(), target));
         }
         r
@@ -830,7 +877,18 @@ impl Battle {
         let active = self.active;
         let in_blk = |b: &Self, v: &Unit| squares_at(v.kind, v.x, v.y).any(|(sx, sy)| b.block_of(sx, sy) == block);
         if let Some(t) = self.units.iter().find(|v| v.team != active && in_blk(self, v)).map(|v| v.id) {
-            return self.do_volley(p, ids, t);
+            self.blind_volley = true;
+            let r = self.do_volley(p, ids, t);
+            self.blind_volley = false;
+            {
+                // replay as blind fire (a fog view decided it), not as a volley at a seen unit
+                if r.is_ok() {
+                    self.acts.pop();
+                    self.acts.push(Act::BlindFire(ids.to_vec(), block));
+                    self.occ_fired(active, block);
+                }
+            }
+            return r;
         }
         let probe_hits = |b: &Self, i: usize| -> bool {
             let a = &b.units[i];
@@ -861,11 +919,20 @@ impl Battle {
         if fired.is_empty() {
             return Err("no selected gun can fire at that block".into());
         }
-        if self.fogged {
-            self.acts.push(Act::BlindFire(ids.to_vec(), block));
+        self.acts.push(Act::BlindFire(ids.to_vec(), block));
+        self.occ_fired(active, block);
+        if !self.fogged {
+            // shells landing where the other side can see: heard, even though they missed
+            self.mem_heard_miss(p, 3 - active, block, fired.len() as i32);
         }
         let m = format!("T{active} {} fires blind into block ({},{}): no effect", fired.join("+"), block.0, block.1);
         self.log.push(m.clone());
+        if self.record {
+            // the gunners cannot see that the block was empty
+            let mut lines = [None, None];
+            lines[(active - 1) as usize] = Some(format!("T{active} {} fires blind into block ({},{}): effect unknown", fired.join("+"), block.0, block.1));
+            self.view_tag(lines);
+        }
         self.check_victory();
         Ok(m)
     }
@@ -920,6 +987,17 @@ impl Battle {
             return Err("not enough gunpowder to fire".into());
         }
         let shooters = kept;
+        // fog: which shooters the target side cannot see (only guns can fire from that far),
+        // and what one such gun shot is expected to do, for the target side's memory
+        let watch = !self.fogged && Self::fog_on(p);
+        let hidden: Vec<bool> = shooters.iter().map(|&i| watch && !self.sees(p, tgt_team, &self.units[i])).collect();
+        let (mut art_hi, mut n_hidden_art) = (0, 0);
+        for (n, &i) in shooters.iter().enumerate() {
+            if hidden[n] && self.units[i].kind == Kind::Artillery {
+                art_hi = art_hi.max(Self::range(p, &self.units[i]).1);
+                n_hidden_art += 1;
+            }
+        }
 
         // victims in the target block, nearest to the firing line first
         let a_team = self.units[shooters[0]].team;
@@ -944,6 +1022,8 @@ impl Battle {
 
         let mut pooled = 0; // damage shared with overflow
         let mut splash = 0; // damage hitting everyone
+        let mut art_pts = 0; // gun damage points, each dropped on a random square of the block
+        let mut arm_out = [0i32; 3]; // output by arm [infantry, cavalry, artillery], told to the victim
         let mut direct: Vec<usize> = vec![]; // infantry/cavalry hitting one random soldier each
         let mut direct_total = 0;
         let mut names: Vec<String> = vec![];
@@ -967,6 +1047,7 @@ impl Battle {
                 u.attacks += 1;
                 u.spent += 1;
                 names.push(format!("{}#{}", &u.kind.name()[..3], u.id));
+                arm_out[arm_ix(self.units[i].kind)] += melee_dmg(self, i, j);
                 if one_to_one {
                     direct.push(i);
                 } else {
@@ -991,10 +1072,13 @@ impl Battle {
             // nation gun bonus (France, Russia): more damage per shot, accuracy unchanged
             let art_mult = if self.units[i].kind == Kind::Artillery { 1.0 + self.nat[(self.units[i].team - 1) as usize].art_dmg_pct as f32 / 100.0 } else { 1.0 };
             let d = round_up(Self::damage(p, &self.units[i], &self.units[j]) as f32 * dmg_mult * art_mult * f);
+            arm_out[arm_ix(self.units[i].kind)] += d;
             if one_to_one && self.units[i].kind != Kind::Artillery {
                 if hit {
                     direct.push(i);
                 }
+            } else if self.units[i].kind == Kind::Artillery && p.i("art_slot_spread") != 0 {
+                art_pts += d;
             } else if self.units[i].kind == Kind::Artillery && p.i("art_splash") != 0 {
                 splash += d;
             } else {
@@ -1012,6 +1096,25 @@ impl Battle {
             if splash > 0 {
                 self.units[k].hp -= splash;
                 taken[n] += splash;
+            }
+        }
+        // artillery: the guns' summed output lands one point at a time on a random square of the
+        // target block; a point on a square where an enemy soldier stands hurts him, else it is lost
+        let mut art_dealt = 0;
+        if art_pts > 0 {
+            let (bw, bh) = (p.i("block_w").max(1), p.i("block_h").max(1));
+            let squares: Vec<(i32, i32)> = (blk.1 * bh..(blk.1 + 1) * bh).flat_map(|y| (blk.0 * bw..(blk.0 + 1) * bw).map(move |x| (x, y))).collect();
+            for _ in 0..art_pts {
+                let (sx, sy) = squares[rand_below(squares.len())];
+                let hit = (0..victims.len()).find(|&n| {
+                    let u = &self.units[victims[n]];
+                    u.hp > 0 && squares_at(u.kind, u.x, u.y).any(|q| q == (sx, sy))
+                });
+                if let Some(n) = hit {
+                    self.units[victims[n]].hp -= 1;
+                    taken[n] += 1;
+                    art_dealt += 1;
+                }
             }
         }
         // muskets and sabres: each shooter picks one random soldier still standing and hits
@@ -1065,7 +1168,7 @@ impl Battle {
             .filter(|(_, &d)| d > 0)
             .map(|(&k, &d)| format!("#{} -{d}{}", self.units[k].id, if self.units[k].hp <= 0 { " destroyed" } else { "" }))
             .collect();
-        let total = pooled + splash + direct_total;
+        let total = pooled + splash + direct_total + art_dealt;
         let verb = if shooters.len() > 1 {
             "volley".to_string()
         } else {
@@ -1082,7 +1185,15 @@ impl Battle {
         } else {
             String::new()
         };
-        let mut m = format!("T{a_team} {} {verb} block ({},{}) [{total} dmg]{volley_tag}: {}", names.join("+"), blk.0, blk.1, if parts.is_empty() { "no effect".into() } else { parts.join(", ") });
+        // damage share by arm, as the victims could tell from the wounds (musket ball, carbine,
+        // round shot): disclosed to the target side, which keeps the last mix in memory
+        let out_sum: i32 = arm_out.iter().sum();
+        let mix = (out_sum > 0).then(|| arm_out.map(|v| (v as f32 * 100.0 / out_sum as f32).round() as i32));
+        let mix_tag = mix.map(|m| format!(" [dmg by arm: inf {}% cav {}% art {}%]", m[0], m[1], m[2])).unwrap_or_default();
+        if !self.fogged && mix.is_some() {
+            self.mem[(tgt_team - 1) as usize].last_mix = mix;
+        }
+        let mut m = format!("T{a_team} {} {verb} block ({},{}) [{total} dmg]{volley_tag}{mix_tag}: {}", names.join("+"), blk.0, blk.1, if parts.is_empty() { "no effect".into() } else { parts.join(", ") });
         if powder_used > 0 {
             m += &format!(" [-{powder_used} C powder]");
         }
@@ -1092,8 +1203,43 @@ impl Battle {
         if !dropped.is_empty() {
             m += &format!(" (out of range / no attacks: {})", dropped.iter().map(|d| format!("#{d}")).collect::<Vec<_>>().join(" "));
         }
+        // memory: the shooter side counts kills it saw; the target side remembers unseen guns
+        let mut mem_note = None;
+        if !self.fogged {
+            if !self.blind_volley {
+                let dead: Vec<Unit> = victims.iter().filter(|&&k| self.units[k].hp <= 0).map(|&k| self.units[k].clone()).collect();
+                for v in &dead {
+                    self.mem_kill(a_team, v);
+                }
+            }
+            // the target side sees or hears what is fired at it: enemy powder estimate
+            self.mem[(tgt_team - 1) as usize].foe_powder_spent += powder_used;
+            if n_hidden_art > 0 {
+                let share = (total as f32 * n_hidden_art as f32 / shooters.len() as f32).round() as i32;
+                mem_note = Some(self.mem_unseen_art(p, tgt_team, blk, share, n_hidden_art, art_hi));
+            }
+        }
+        let foe_line = if self.record {
+            let shown: Vec<String> = names.iter().zip(&hidden).map(|(n, &h)| if h { "art#?".to_string() } else { n.clone() }).collect();
+            let who = if hidden.iter().all(|&h| h) { "unseen artillery".to_string() } else { shown.join("+") };
+            Some(format!("T{a_team} {who} {verb} block ({},{}) [{total} dmg]{volley_tag}{mix_tag}: {}", blk.0, blk.1, if parts.is_empty() { "no effect".into() } else { parts.join(", ") }))
+        } else {
+            None
+        };
+        let own_line = if self.blind_volley { format!("T{a_team} {} fires blind into block ({},{}): effect unknown", names.join("+"), blk.0, blk.1) } else { m.clone() };
         self.units.retain(|u| u.hp > 0);
         self.log.push(m.clone());
+        if let Some(fl) = foe_line {
+            let mut lines = [None, None];
+            lines[(a_team - 1) as usize] = Some(own_line);
+            lines[(tgt_team - 1) as usize] = Some(fl);
+            self.view_tag(lines);
+        }
+        if let Some(n) = mem_note {
+            if self.record {
+                self.log_side(tgt_team, n);
+            }
+        }
         self.check_victory();
         Ok(m)
     }
@@ -1131,6 +1277,10 @@ impl Battle {
             m += &format!(" (cannot reach / no room: {})", dropped.iter().map(|d| format!("#{d}")).collect::<Vec<_>>().join(" "));
         }
         self.log.push(m.clone());
+        // each march was already told to the perspective logs one by one
+        if self.record {
+            self.view_mark = self.log.len();
+        }
         Ok(m)
     }
     fn check_victory(&mut self) {
@@ -1234,6 +1384,33 @@ impl Battle {
         } else {
             self.log.push(format!("Turn {}: team {} to move", self.turn, self.active));
         }
+        self.ai_hold.clear();
+        self.mx_queue = [vec![], vec![]];
+        self.acts.clear(); // actions are recorded for replay within a turn
+        if !self.fogged {
+            let mut notes = self.mem_sightings(p);
+            if Self::fog_on(p) && self.ai_style_of(p, a) == 11 {
+                // Marshal: a suspected gun lane that stayed silent all enemy turn is cleared
+                notes.extend(self.mem_lane_silence(p, a).into_iter().map(|n| (a, n)));
+            }
+            if Self::fog_on(p) {
+                // the side about to move: the enemy just had a turn, so it may have advanced
+                self.occ_flow(a);
+                self.occ_spot(p, 1);
+                self.occ_spot(p, 2);
+            }
+            if self.record && Self::fog_on(p) {
+                for (t, n) in notes {
+                    self.log_side(t, n);
+                }
+                let s = self.mem[(a - 1) as usize].summary(self.turn);
+                self.view_note(a, format!("T{a} {s}"));
+                let o = self.occ_summary(a);
+                self.view_note(a, format!("T{a} {o}"));
+                let tl = self.truth_line(p, a);
+                self.log_full_only(tl);
+            }
+        }
     }
 
 }
@@ -1272,6 +1449,8 @@ impl Battle {
         }
         v.units.retain(|u| self.sees(p, team, u));
         v.fogged = true;
+        v.record = false;
+        v.views = Default::default();
         v.acts.clear();
         v
     }
@@ -1284,6 +1463,8 @@ impl Battle {
                 Act::Move(id, x, y) => {
                     if self.do_move(p, *id, *x, *y).is_err() {
                         self.log.push(format!("T{} #{id} halts: enemy contact in the fog", self.active));
+                        // Re-plan fresh on the next step now that hidden contact has been found.
+                        self.mx_queue[(self.active - 1) as usize].clear();
                         return any;
                     }
                     true
@@ -1303,10 +1484,18 @@ impl Battle {
             return f(self);
         }
         let mut v = self.fog_view(p, self.active);
+        let n0 = v.log.len();
         let r = f(&mut v);
+        // keep the AI's own notes (e.g. Marshal's plan of the turn) in the real log
+        for l in v.log[n0.min(v.log.len())..].iter().filter(|l| l.contains("Marshal plan") || l.contains(" [AI] ")) {
+            self.log.push(l.clone());
+        }
+        self.ai_hold = v.ai_hold.clone();
         self.ai_plan = v.ai_plan;
+        self.mx_queue = v.mx_queue;
         self.auto_turn = v.auto_turn;
         self.last_contact = v.last_contact;
+        self.mx_master = v.mx_master;
         r && self.replay(p, &v.acts)
     }
 }
@@ -1438,7 +1627,7 @@ impl Battle {
     /// Place (or, during deployment, reposition) unit `id` with its head at (x, y).
     pub fn deploy(&mut self, p: &Params, id: u32, x: i32, y: i32) -> Result<String, String> {
         let r = self.deploy_raw(p, id, x, y);
-        if r.is_ok() && self.fogged {
+        if r.is_ok() {
             self.acts.push(Act::Deploy(id, x, y));
         }
         r
@@ -1494,12 +1683,64 @@ impl Battle {
 thread_local! {
     /// RNG state (per thread; 0 = not seeded yet, seeded from the clock on first use).
     static RNG_STATE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// true (default): every roll (damage, accuracy, AI choices) draws fresh hardware entropy,
+    /// so the same position never plays out predictably. `seed_rng` switches it off.
+    static ENTROPY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static ENTROPY_CTR: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Seed the battle RNG (used by the headless engine for deterministic auto-resolve).
+/// Seed the battle RNG (used by the headless engine for deterministic auto-resolve, and by
+/// tests): rolls become a reproducible xorshift sequence instead of hardware entropy.
 #[allow(dead_code)]
 pub fn seed_rng(seed: u64) {
     RNG_STATE.with(|s| s.set(seed | 1));
+    ENTROPY.with(|e| e.set(false));
+}
+
+/// Switch hardware entropy on/off without reseeding (Marshal's look-ahead).
+#[allow(dead_code)]
+pub(crate) fn set_entropy(on: bool) {
+    ENTROPY.with(|e| e.set(on));
+}
+
+fn arm_ix(k: Kind) -> usize {
+    match k {
+        Kind::Infantry => 0,
+        Kind::Cavalry => 1,
+        Kind::Artillery => 2,
+    }
+}
+
+/// Is the RNG drawing hardware entropy (no `seed_rng` call on this thread)?
+#[allow(dead_code)]
+pub fn entropy_on() -> bool {
+    ENTROPY.with(|e| e.get())
+}
+
+/// 64 fresh random bits: the CPU's hardware generator (RDRAND) where present; otherwise the
+/// clock mixed with a counter through splitmix64 (wasm, CPUs without RDRAND).
+fn hw_entropy_u64() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("rdrand") {
+            let mut v = 0u64;
+            for _ in 0..10 {
+                // SAFETY: the rdrand feature was detected at runtime just above
+                if unsafe { std::arch::x86_64::_rdrand64_step(&mut v) } == 1 {
+                    return v;
+                }
+            }
+        }
+    }
+    let c = ENTROPY_CTR.with(|k| {
+        let n = k.get().wrapping_add(1);
+        k.set(n);
+        n
+    });
+    let mut z = clock_seed() ^ c.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (&c as *const u64 as u64);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 /// A clock reading to seed the RNG with, valid on every target this file is compiled into
@@ -1518,6 +1759,9 @@ fn clock_seed() -> u64 {
 
 /// Small xorshift RNG for damage spread (seeded from the clock once unless `seed_rng` was called).
 pub fn rand_below(n: usize) -> usize {
+    if ENTROPY.with(|e| e.get()) {
+        return (hw_entropy_u64() % n.max(1) as u64) as usize;
+    }
     let mut x = RNG_STATE.with(|s| s.get());
     if x == 0 {
         x = clock_seed();
@@ -1531,6 +1775,30 @@ pub fn rand_below(n: usize) -> usize {
 
 pub fn rand01() -> f32 {
     rand_below(1_000_000) as f32 / 1_000_000.0
+}
+
+thread_local! {
+    /// Every AI decision roll (all scripts: plan votes, gun-lane votes, ties, blind-fire
+    /// doctrine, volley chance, deployment layout) draws hardware entropy even while the battle
+    /// RNG is seeded; only the combat dice (accuracy, damage spread) keep the seeded sequence.
+    static AI_HW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[allow(dead_code)]
+pub fn set_ai_entropy(on: bool) {
+    AI_HW.with(|m| m.set(on));
+}
+
+/// AI decision dice: hardware entropy when `set_ai_entropy(true)`, else the battle RNG.
+pub fn ai_rand_below(n: usize) -> usize {
+    if AI_HW.with(|m| m.get()) {
+        return (hw_entropy_u64() % n.max(1) as u64) as usize;
+    }
+    rand_below(n)
+}
+
+pub fn ai_rand01() -> f32 {
+    ai_rand_below(1_000_000) as f32 / 1_000_000.0
 }
 
 /// Round up (ceil); anything above 0 deals at least 1, 0 or less is a miss.
@@ -1577,9 +1845,18 @@ mod tests {
             auto_turn: [0; 2],
             start_count: [0; 2],
             ai_plan: [(0, -1); 2],
+            mx_queue: [vec![], vec![]],
             last_contact: [None, None],
+            mx_master: [0, 0],
             fogged: false,
             acts: vec![],
+            mem: Default::default(),
+            record: false,
+            views: Default::default(),
+            view_mark: 0,
+            blind_volley: false,
+            explain: false,
+            ai_hold: vec![],
         }
     }
 
@@ -1758,6 +2035,7 @@ mod tests {
             let mut b = custom_battle(&p, units);
             b.pool = [9, 9];
             b.reset_powder(&p);
+            b.turn = 3; // past the opening, where Marshal fires counter-battery before scouting
             b.ai_turn(&p);
             let log = b.log.join(" | ");
             let march = b.log.iter().position(|l| l.contains("marches"));
@@ -1903,7 +2181,9 @@ mod tests {
         // blind fire into the hidden enemy's block hits it; into an empty block only spends the shot
         let hp = b.units[1].hp;
         b.do_blind_fire(&p, &[1], (0, 4)).unwrap();
-        assert!(b.idx(11).map(|i| b.units[i].hp < hp).unwrap_or(true) || b.log.last().unwrap().contains("missed"));
+        // (with art_slot_spread every point may land on an empty square of the block: "no effect")
+        let last = b.log.last().unwrap().clone();
+        assert!(b.idx(11).map(|i| b.units[i].hp < hp).unwrap_or(true) || last.contains("missed") || last.contains("no effect"), "{last}");
         let mut b2 = custom_battle(&p, vec![mk_unit(1, 1, Kind::Artillery, 3, 0, 0), mk_unit(11, 2, Kind::Infantry, 40, 3, 16)]);
         b2.pool = [9, 9];
         assert!(b2.do_blind_fire(&p, &[1], (0, 5)).unwrap().contains("blind"));
@@ -1923,8 +2203,9 @@ mod tests {
         // row numbers below assume a level-1 gun with level-1 powder (higher levels reach farther)
         p.set("t1_level", 1.0);
         p.set("t1_gunpowder", 1.0);
-        // style 1 "Greedy" -> FrontRow (nearest in-range row); style 3 "Gunline" -> BackRow (farthest)
-        for (style, want_by) in [(1.0, 2), (3.0, 6)] {
+        // style 1 "Greedy" -> FrontRow (nearest in-range row it cannot see; rows 1-2 are in
+        // sight and empty); style 3 "Gunline" -> BackRow (farthest)
+        for (style, want_by) in [(1.0, 3), (3.0, 6)] {
             p.set("t1_ai_style", style);
             let units = vec![mk_unit(1, 1, Kind::Artillery, 3, 0, 0), mk_unit(11, 2, Kind::Infantry, 40, 3, 16)];
             let mut b = custom_battle(&p, units);
@@ -1935,6 +2216,71 @@ mod tests {
             let want = format!("blind into block (0,{want_by})");
             assert!(b.log.iter().any(|l| l.contains(&want)), "style {style}: expected `{want}` in log: {:?}", b.log);
         }
+    }
+
+    #[test]
+    fn unseen_gun_hit_is_remembered_and_logged_per_side() {
+        let mut p = Params::defaults();
+        p.set("fog_of_war", 1.0);
+        p.set("fog_range", 2.0);
+        p.set("t1_ai_style", 11.0);
+        // T2 gun at block row 8 hits T1 infantry at block row 1 (column 0): T1 cannot see the gun
+        let units = vec![mk_unit(1, 1, Kind::Infantry, 40, 0, 2), mk_unit(11, 2, Kind::Artillery, 40, 0, 16)];
+        let mut b = custom_battle(&p, units);
+        b.record = true;
+        b.active = 2;
+        b.pool = [9, 9];
+        assert!(!b.sees(&p, 1, &b.units[1].clone()));
+        let mut hit = false;
+        for _ in 0..20 {
+            b.units.iter_mut().for_each(|u| {
+                u.attacks = 0;
+                u.spent = 0;
+            });
+            b.pool = [9, 9];
+            if b.do_attack(&p, 11, 1).unwrap().contains("-") {
+                hit = true;
+                break;
+            }
+        }
+        assert!(hit, "the gun should hit within 20 tries");
+        let (g, row) = b.mem[0].suspected(0, b.turn).expect("lane 0 suspected");
+        assert!(g >= 1.0 && row >= 3, "guns {g} row {row}");
+        assert!(b.mem_danger(&p, 1, (0, 4)) >= 1.0, "lane 0 is dangerous for T1");
+        b.view_flush();
+        assert!(b.views[0].iter().any(|l| l.contains("unseen artillery")), "T1 view hides the gun: {:?}", b.views[0]);
+        assert!(b.views[1].iter().any(|l| l.contains("art#11")), "T2 view names its gun: {:?}", b.views[1]);
+        assert!(!b.views[0].iter().any(|l| l.contains("art#11") || l.contains("powder")), "no leak to T1: {:?}", b.views[0]);
+        // ghost guns appear only in a fog view of T1
+        let mut v = b.fog_view(&p, 1);
+        let n = v.units.len();
+        v.add_ghost_guns(&p, 1);
+        assert!(v.units.len() > n && v.units.iter().any(|u| u.id >= memory::GHOST_ID));
+        // T1 (Marshal) blind-fires its gun up lane 0 on that memory
+        let mut c = b.clone();
+        c.active = 1;
+        c.units.push(mk_unit(2, 1, Kind::Artillery, 40, 0, 0));
+        c.pool = [9, 9];
+        assert!(c.fogged_ai(&p, |x| x.ai_blind_bombard(&p)), "Marshal fires at the remembered lane");
+    }
+
+    #[test]
+    fn wounded_units_deal_less_damage_by_floor() {
+        let mut p = Params::defaults();
+        let a = mk_unit(1, 1, Kind::Infantry, 1, 0, 0);
+        let mut full = a.clone();
+        full.hp = Battle::stats(&p, 1, Kind::Infantry).0;
+        let d = mk_unit(2, 2, Kind::Infantry, 10, 0, 4);
+        let base = Battle::damage(&p, &full, &d);
+        assert_eq!(Battle::damage(&p, &a, &d), base, "floor 1 (default) = no change");
+        p.set("wounded_dmg_floor", 0.5);
+        let mut half = full.clone();
+        half.hp = full.hp / 2;
+        let exp = ((base as f32 * (0.5 + 0.5 * half.hp as f32 / full.hp as f32)) + 0.5).floor() as i32;
+        assert_eq!(Battle::damage(&p, &half, &d), exp.max(1));
+        assert_eq!(Battle::damage(&p, &full, &d), base, "a fresh unit is unaffected");
+        p.set("wounded_dmg_floor", 0.0);
+        assert!(Battle::damage(&p, &a, &d) >= 1, "never below 1");
     }
 
     #[test]
@@ -1958,24 +2304,36 @@ mod tests {
     }
 
     #[test]
-    fn auto_place_spills_extra_guns_into_row_2_one_per_lane_first() {
-        let mut p = Params::defaults();
-        p.set("blocks_x", 3.0); // 3 artillery lanes
-        p.set("t1_artillery", 5.0); // more guns than lanes
-        p.set("t1_infantry", 0.0);
-        p.set("t1_cavalry", 0.0);
-        p.set("t2_infantry", 0.0);
-        p.set("t2_cavalry", 0.0);
-        p.set("t2_artillery", 0.0);
-        let mut b = Battle::new(&p);
-        b.begin_deployment();
-        b.auto_place(&p, 1).ok();
-        let guns: Vec<&Unit> = b.units.iter().filter(|u| u.team == 1 && u.kind == Kind::Artillery).collect();
-        assert_eq!(guns.len(), 5, "all 5 guns should have been placed");
-        let row1 = guns.iter().filter(|u| b.row_of(1, u.y) == 1).count();
-        let row2 = guns.iter().filter(|u| b.row_of(1, u.y) == 2).count();
-        assert_eq!(row1, 3, "one gun per lane fills row 1 first");
-        assert_eq!(row2, 2, "guns beyond one-per-lane spill into row 2");
+    fn auto_place_random_for_scripts_spread_for_marshal() {
+        for _ in 0..20 {
+            let mut p = Params::defaults();
+            p.set("t1_ai", 1.0);
+            p.set("t2_ai", 1.0);
+            p.set("t1_ai_style", 5.0); // Flanker: random placement
+            p.set("t2_ai_style", 11.0); // Marshal: engineered spread
+            let mut b = Battle::new(&p);
+            b.begin_deployment();
+            b.auto_place(&p, 1).ok();
+            b.auto_place(&p, 2).ok();
+            for t in [1u8, 2] {
+                let on: Vec<&Unit> = b.units.iter().filter(|u| u.team == t).collect();
+                assert!(on.iter().all(|u| b.row_of(t, u.y) <= 2), "T{t} deploys in rows 1-2 only");
+                let guns_on = on.iter().filter(|u| u.kind == Kind::Artillery).count() as i32;
+                let guns_res = b.reserve.iter().filter(|u| u.team == t && u.kind == Kind::Artillery).count() as i32;
+                assert_eq!(guns_on + guns_res, p.team(t, "artillery"), "no gun lost");
+                if t == 1 {
+                    assert_eq!(guns_on, p.team(t, "artillery"), "random placement deploys every gun");
+                } else {
+                    assert!(guns_on >= 1, "Marshal keeps at least one gun on the field");
+                }
+            }
+            // Marshal: no block holds two guns while one of its 6 deployment blocks has none
+            let guns: Vec<(i32, i32)> = b.units.iter().filter(|u| u.team == 2 && u.kind == Kind::Artillery).map(|u| b.block_of(u.x, u.y)).collect();
+            let mut blocks = guns.clone();
+            blocks.sort();
+            blocks.dedup();
+            assert_eq!(blocks.len(), guns.len().min(6), "Marshal spreads its guns: {guns:?}");
+        }
     }
 
     #[test]

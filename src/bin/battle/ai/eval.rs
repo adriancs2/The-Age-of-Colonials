@@ -1,7 +1,6 @@
 //! Shared AI evaluation helpers: block of a unit, reachable destinations per block, gap to a
 //! firing position, artillery lanes, expected damage and threat at a block.
 use super::super::*;
-use std::collections::HashMap;
 
 impl Battle {
     pub(crate) fn ai_blk(&self, i: usize) -> (i32, i32) {
@@ -10,7 +9,7 @@ impl Battle {
 
     pub(crate) fn ai_dests(&self, p: &Params, i: usize) -> Vec<((i32, i32), i32, (i32, i32))> {
         let (ux, uy) = (self.units[i].x, self.units[i].y);
-        let mut best: HashMap<(i32, i32), (i32, i32, (i32, i32))> = HashMap::new();
+        let mut best: HashMap<(i32, i32), (i32, i32, (i32, i32))> = HashMap::default();
         for ((x, y), c) in self.reachable(p, i) {
             let bl = self.block_of(x, y);
             let key = (c, (x - ux).abs() + (y - uy).abs());

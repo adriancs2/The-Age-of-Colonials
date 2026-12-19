@@ -1,6 +1,5 @@
 //! Style 10 "General" (formerly "Napoleon"): hand-tuned one-ply scorer (attacks, follow-up strikes, threat, gun lanes).
 use super::super::*;
-use std::collections::HashMap;
 
 impl Battle {
     /// The "General" AI (one-ply scorer; Marshal, style 11, plans further).
@@ -18,11 +17,11 @@ impl Battle {
             return false;
         }
 
-        let mut ally_in_blk: HashMap<(i32, i32), i32> = HashMap::new();
+        let mut ally_in_blk: HashMap<(i32, i32), i32> = HashMap::default();
         for &i in &mine {
             *ally_in_blk.entry(self.ai_blk(i)).or_insert(0) += 1;
         }
-        let mut foe_in_blk: HashMap<(i32, i32), i32> = HashMap::new();
+        let mut foe_in_blk: HashMap<(i32, i32), i32> = HashMap::default();
         for &j in &foes {
             *foe_in_blk.entry(self.ai_blk(j)).or_insert(0) += 1;
         }

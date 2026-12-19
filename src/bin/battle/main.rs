@@ -141,6 +141,8 @@ struct App {
     snap: HashMap<u32, sim::Unit>,
     /// unit picked in a roster / reserve tray, waiting for a square to be placed on
     pick: Option<u32>,
+    /// deployment: extra reserve units Shift-clicked in the tray, placed together into one block
+    picks: Vec<u32>,
     /// scroll offset (pixels) of each team's reserve list
     tray_scroll: [f32; 2],
     /// Campaign battle (`--scenario` / `--campaign`): true when launched from campaign mode.
@@ -223,6 +225,7 @@ impl App {
             ghosts: vec![],
             snap: HashMap::new(),
             pick: None,
+            picks: Vec::new(),
             tray_scroll: [0.0; 2],
             campaign_mode: false,
             result_path: None,
@@ -318,6 +321,10 @@ impl App {
     /// Save the battle's full log to battle_logs/battle_<time>.log (once per battle): a header
     /// with the setup, the result and survivors, then every action in order.
     fn save_battle_log(&mut self, why: &str) {
+        // desktop only, and only when the battle_log parameter is turned on (off by default)
+        if cfg!(target_arch = "wasm32") || self.p.i("battle_log") == 0 {
+            return;
+        }
         if self.log_saved || self.screen != Screen::Battle {
             return;
         }
@@ -325,18 +332,26 @@ impl App {
         let secs = platform_time::epoch_secs();
         let dir = std::path::Path::new("battle_logs");
         let _ = std::fs::create_dir_all(dir);
-        let path = dir.join(format!("battle_{secs}.log"));
+        let stamp = platform_time::local_stamp();
+        let mut path = dir.join(format!("battle_{stamp}.log"));
+        let mut k = 2;
+        while path.exists() {
+            path = dir.join(format!("battle_{stamp}_{k}.log"));
+            k += 1;
+        }
         let side = |t: u8| {
             let who = if self.p.team(t, "ai") != 0 { format!("AI {}", sim::ai_style_name(self.p.team(t, "ai_style"))) } else { "human".into() };
             format!(
-                "T{t}: {who}, nation {}, leadership {}, {} inf / {} cav / {} art, level {}, gunpowder {}",
+                "T{t}: {who}, nation {}, leadership {}, {} inf / {} cav / {} art, level {}, gunpowder level {}, total gunpowder {}, total food {}",
                 self.nation_label(t),
                 self.p.team(t, "leadership"),
                 self.p.team(t, "infantry"),
                 self.p.team(t, "cavalry"),
                 self.p.team(t, "artillery"),
                 self.p.team(t, "level"),
-                self.p.team(t, "gunpowder")
+                self.p.team(t, "gunpowder"),
+                self.p.team(t, "powder"),
+                self.p.team(t, "food")
             )
         };
         let s = self.survivors();
@@ -355,12 +370,32 @@ impl App {
             self.b.turn,
             s[0][0], s[0][1], s[0][2], s[1][0], s[1][1], s[1][2]
         );
+        // one file per side: only what that side could know (fog of war), plus its memory
+        self.b.view_flush();
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let mut res = Ok(());
+        for t in [1u8, 2] {
+            let mut v = txt.clone();
+            v = v.replacen("# The Age of Colonials - battle log\n", &format!("# The Age of Colonials - battle log, team {t} perspective (what team {t} could see and remember)\n"), 1);
+            for l in &self.b.views[(t - 1) as usize] {
+                v += l;
+                v.push('\n');
+            }
+            v += &format!("# final {}\n", self.b.mem[(t - 1) as usize].summary(self.b.turn));
+            let r = std::fs::write(path.with_file_name(format!("{stem}_T{t}.log")), v);
+            if r.is_err() {
+                res = r;
+            }
+        }
         for l in &self.b.log {
             txt += l;
             txt.push('\n');
         }
-        match std::fs::write(&path, txt) {
-            Ok(_) => self.note(format!("Battle log saved: {}", path.display()), false),
+        if res.is_ok() {
+            res = std::fs::write(&path, txt);
+        }
+        match res {
+            Ok(_) => self.note(format!("Battle logs saved: {} (+ _T1, _T2)", path.display()), false),
             Err(e) => self.note(format!("Cannot save battle log: {e}"), true),
         }
     }
@@ -615,8 +650,44 @@ impl App {
         r
     }
 
+    /// Shift-picked reserve units: place them all into the clicked square's block,
+    /// clicked square first, then the block's other squares.
+    fn place_picks_in_block(&mut self, x: i32, y: i32) -> String {
+        let mut ids: Vec<u32> = self.pick.into_iter().collect();
+        ids.extend(self.picks.iter().copied().filter(|id| Some(*id) != self.pick));
+        let (bw, bh) = (self.p.i("block_w").max(1), self.p.i("block_h").max(1));
+        let (bx, by) = self.b.block_of(x, y);
+        let mut squares = vec![(x, y)];
+        for sy in by * bh..(by + 1) * bh {
+            for sx in bx * bw..(bx + 1) * bw {
+                if (sx, sy) != (x, y) {
+                    squares.push((sx, sy));
+                }
+            }
+        }
+        let (mut placed, mut left) = (0, 0);
+        for id in ids {
+            let ok = squares.iter().any(|&(sx, sy)| {
+                self.b.deploy(&self.p, id, sx, sy).is_ok() || self.b.deploy(&self.p, id, sx, sy - 1).is_ok()
+            });
+            if ok { placed += 1 } else { left += 1 }
+        }
+        self.pick = None;
+        self.picks.clear();
+        let m = if left == 0 {
+            format!("Placed {placed} unit(s) in the block")
+        } else {
+            format!("Placed {placed} unit(s); {left} did not fit and stay in reserve")
+        };
+        self.note(m.clone(), left > 0 && placed == 0);
+        m
+    }
+
     /// Map click during the deployment phase.
     fn click_deploy(&mut self, x: i32, y: i32) -> String {
+        if self.pick.is_some() && !self.picks.is_empty() {
+            return self.place_picks_in_block(x, y);
+        }
         if self.pick.is_some() {
             return self.place_pick(x, y).unwrap_or_else(|e| e);
         }
@@ -1243,20 +1314,43 @@ impl App {
                 let quota = p.team(team, "leadership").max(0);
                 let powder = if b.powder[t] < 0 { "unlimited".to_string() } else { b.powder[t].to_string() };
                 let food = if b.food[t] < 0 { "unlimited".to_string() } else { b.food[t].to_string() };
-                let lines = [format!("Total attacks: {} / {quota}", b.pool[t]), format!("Total gunpowder: {powder}"), format!("Total food: {food}")];
+                // AI vs AI: name each side's script (and Marshal's plan for this turn)
+                let script = if self.ai_on(1) && self.ai_on(2) {
+                    let style = p.team(team, "ai_style") as i32;
+                    let mut n = format!("AI: {}", sim::ai_style_name(style));
+                    if style == 11 && b.ai_plan[t].0 == b.turn {
+                        let plan = b.ai_plan[t].1;
+                        n += &format!(" ({})", sim::marshal_plan_name(plan));
+                    }
+                    Some(n)
+                } else {
+                    None
+                };
+                let mut lines = vec![format!("Total attacks: {} / {quota}", b.pool[t]), format!("Total gunpowder: {powder}"), format!("Total food: {food}")];
+                if let Some(n) = &script {
+                    lines.insert(0, n.clone());
+                }
                 let wmax = lines.iter().map(|l| measure_text(l, None, 15, 1.0).width).fold(0.0, f32::max);
                 // keep it on screen and clear of the reserve trays on the left
                 let right = self.map_area().w - wmax - 24.0;
                 let x = (at.x - wmax / 2.0 - 8.0).min(right).max(TRAY_W.min(right));
-                let r = Rect::new(x.round(), at.y.round(), wmax + 16.0, 60.0);
+                let extra = if script.is_some() { 18.0 } else { 0.0 };
+                // team 2's box sits above its general: grow it upwards
+                let y = if team == 2 { at.y - extra } else { at.y };
+                let r = Rect::new(x.round(), y.round(), wmax + 16.0, 60.0 + extra);
                 draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.55));
                 draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, draw::team_coat(team));
                 let low = b.powder[t] >= 0 && b.powder[t] < b.powder_start[t] / 5;
-                draw_text(&lines[0], r.x + 8.0, r.y + 17.0, 15.0, TEXT);
-                draw_text(&lines[1], r.x + 8.0, r.y + 35.0, 15.0, if low { ERROR } else { TEXT });
+                let o = lines.len() - 3;
+                if o == 1 {
+                    draw_text(&lines[0], r.x + 8.0, r.y + 17.0, 15.0, GOLD_BRAID);
+                }
+                let ty = r.y + extra;
+                draw_text(&lines[o], r.x + 8.0, ty + 17.0, 15.0, TEXT);
+                draw_text(&lines[o + 1], r.x + 8.0, ty + 35.0, 15.0, if low { ERROR } else { TEXT });
                 // red once less than two turns of food are left for the soldiers still alive
                 let hungry = b.food[t] >= 0 && b.food[t] < b.food_per_turn(team) * 2;
-                draw_text(&lines[2], r.x + 8.0, r.y + 53.0, 15.0, if hungry { ERROR } else { TEXT });
+                draw_text(&lines[o + 2], r.x + 8.0, ty + 53.0, 15.0, if hungry { ERROR } else { TEXT });
             }
         }
         let us = s * 1.3;
@@ -1563,7 +1657,7 @@ impl App {
             }
             for (k, u) in res.iter().enumerate().skip(first).take(fit) {
                 let row = Rect::new(r.x + 6.0, y + (k - first) as f32 * 24.0, r.w - 14.0, 22.0);
-                let picked = self.pick == Some(u.id);
+                let picked = self.pick == Some(u.id) || (deploying && self.picks.contains(&u.id));
                 let hover = row.contains(Vec2::from(mouse_position()));
                 if picked {
                     draw_rectangle(row.x, row.y, row.w, row.h, with_alpha(GOLD_BRAID, 0.30));
@@ -1576,7 +1670,25 @@ impl App {
                 let col = if can_pick { TEXT } else { DIM };
                 draw_text(&format!("#{} {}  {}/{}", u.id, u.kind.name(), u.hp, mx), row.x + 36.0, row.y + 16.0, 16.0, col);
                 if self.take_click(row) && can_pick {
-                    self.pick = if picked { None } else { Some(u.id) };
+                    let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                    if deploying && shift {
+                        // Shift: add/remove from a multi-pick (the first one picked included)
+                        if self.pick.is_none() {
+                            self.picks.clear(); // pick was cancelled or placed meanwhile
+                        }
+                        if let Some(p0) = self.pick.filter(|p0| !self.picks.contains(p0)) {
+                            self.picks.push(p0);
+                        }
+                        if let Some(k) = self.picks.iter().position(|&v| v == u.id) {
+                            self.picks.remove(k);
+                        } else {
+                            self.picks.push(u.id);
+                        }
+                        self.pick = self.picks.first().copied();
+                    } else {
+                        self.picks.clear();
+                        self.pick = if picked { None } else { Some(u.id) };
+                    }
                 }
             }
         }
@@ -1615,7 +1727,9 @@ impl App {
         // hint box in the bottom-right corner (no move log on screen)
         let lr = Rect::new(a.w - 440.0, a.h - 76.0, 430.0, 66.0);
         frame_box(lr);
-        let (h1, h2) = if self.pick.is_some() {
+        let (h1, h2) = if self.picks.len() > 1 {
+            ("Click a square: all picked units go into its block.", "Shift+click a reserve unit to add/remove it.")
+        } else if self.pick.is_some() {
             ("Click a gold-marked square to place the picked unit.", "Right-click cancels.")
         } else {
             ("Click a reserve unit, then a row 1/2 square.", "Click a placed unit to send it back.")
@@ -2445,11 +2559,18 @@ async fn main() {
                 app.b.auto_reinforce[a] = true;
                 let fired = |b: &Battle| b.units.iter().filter(|u| u.team == a as u8 + 1).map(|u| u.attacks).sum::<i32>();
                 let before = fired(&app.b);
+                let marched = |b: &Battle| b.units.iter().filter(|u| u.team == a as u8 + 1).map(|u| u.traveled as i64 + ((u.x as i64) << 20) + ((u.y as i64) << 40)).sum::<i64>();
+                let moved_before = marched(&app.b);
                 if !app.b.ai_step(&p) {
                     app.end_turn();
-                } else if fired(&app.b) > before {
-                    // pause after an attack / volley so it can be followed on screen
-                    app.ai_timer = app.ai_timer.max(p.get("ai_attack_delay_ms").max(0.0) / 1000.0);
+                } else if !app.auto_play {
+                    // the next batch waits a fixed gap after this one starts; the animations
+                    // never block it, so the previous batch keeps playing while the next begins
+                    if fired(&app.b) > before {
+                        app.ai_timer = p.get("ai_attack_delay_ms").max(0.0) / 1000.0;
+                    } else if marched(&app.b) != moved_before {
+                        app.ai_timer = p.get("ai_move_delay_ms").max(0.0) / 1000.0;
+                    }
                 }
             }
         }
@@ -2458,6 +2579,9 @@ async fn main() {
             let p = app.p.clone();
             app.b.ai_reinforce(&p);
         }
+        // per-side perspective logs are kept only for the real battle, and only when logging is on
+        app.b.record = !cfg!(target_arch = "wasm32") && app.p.i("battle_log") != 0;
+        app.b.explain = app.b.record;
         if app.b.winner.is_some() {
             app.auto_play = false;
             app.save_battle_log("finished");

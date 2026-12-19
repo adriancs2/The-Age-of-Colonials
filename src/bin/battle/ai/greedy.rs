@@ -7,9 +7,6 @@ impl Battle {
         order.sort_by_key(|&i| (match self.units[i].kind { Kind::Artillery => 0, Kind::Cavalry => 1, Kind::Infantry => 2 }, self.units[i].id));
         for i in order {
             if let Some(j) = self.targets(p, i).into_iter().min_by_key(|&j| (self.units[j].hp, self.units[j].id)) {
-                if super::FORCE_VOLLEY.with(|f| f.get()) {
-                    return self.try_ai_attack(p, i, j, 100.0); // borrowed by Marshal: full volleys
-                }
                 let (a, b) = (self.units[i].id, self.units[j].id);
                 return self.do_attack(p, a, b).is_ok();
             }
