@@ -1687,6 +1687,14 @@ thread_local! {
     /// so the same position never plays out predictably. `seed_rng` switches it off.
     static ENTROPY: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static ENTROPY_CTR: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Platform entropy source used when RDRAND is absent (the browser build sets it).
+    static ENTROPY_HOOK: std::cell::Cell<Option<fn() -> Option<u64>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Install a platform entropy source for `hw_entropy_u64` (wasm: browser crypto).
+#[allow(dead_code)]
+pub(crate) fn set_entropy_hook(f: fn() -> Option<u64>) {
+    ENTROPY_HOOK.with(|h| h.set(Some(f)));
 }
 
 /// Seed the battle RNG (used by the headless engine for deterministic auto-resolve, and by
@@ -1731,6 +1739,10 @@ fn hw_entropy_u64() -> u64 {
                 }
             }
         }
+    }
+    // wasm (battle.wasm): the browser's crypto.getRandomValues, installed by main.rs
+    if let Some(v) = ENTROPY_HOOK.with(|h| h.get()).and_then(|f| f()) {
+        return v;
     }
     let c = ENTROPY_CTR.with(|k| {
         let n = k.get().wrapping_add(1);

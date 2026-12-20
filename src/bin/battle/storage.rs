@@ -24,6 +24,18 @@ extern "C" {
     fn aoc_ls_get(key: *const u8, key_len: usize, dst: *mut u8, cap: usize) -> i32;
     /// Returns 1 when stored, 0 when the browser refused (quota, private mode).
     fn aoc_ls_set(key: *const u8, key_len: usize, val: *const u8, val_len: usize) -> i32;
+    /// Fills `len` bytes from the browser's `crypto.getRandomValues`; 1 on success, 0 if not.
+    fn aoc_rand_fill(dst: *mut u8, len: usize) -> i32;
+}
+
+/// 64 random bits from the browser's secure generator (OS entropy), or None if unavailable.
+/// Installed as sim.rs's entropy hook at startup (sim.rs is shared with the engine crate,
+/// which must not import this page function).
+#[cfg(target_arch = "wasm32")]
+pub fn crypto_u64() -> Option<u64> {
+    let mut b = [0u8; 8];
+    // SAFETY: `b` is a live 8-byte buffer for the duration of the call.
+    (unsafe { aoc_rand_fill(b.as_mut_ptr(), 8) } == 1).then(|| u64::from_le_bytes(b))
 }
 
 #[cfg(target_arch = "wasm32")]

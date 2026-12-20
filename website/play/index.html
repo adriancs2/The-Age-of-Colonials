@@ -79,6 +79,11 @@
         importObject.env.aoc_ls_set = function (kp, kl, vp, vl) {
           try { localStorage.setItem("aoc:" + str(kp, kl), str(vp, vl)); return 1; } catch (e) { return 0; }
         };
+        // Hardware-backed randomness for battle rolls and AI votes (sim.rs hw_entropy_u64):
+        // fills len bytes at ptr from the OS secure generator; 1 on success, 0 if unavailable.
+        importObject.env.aoc_rand_fill = function (ptr, len) {
+          try { crypto.getRandomValues(new Uint8Array(wasm_memory.buffer, ptr, len)); return 1; } catch (e) { return 0; }
+        };
       }
     });
   </script>

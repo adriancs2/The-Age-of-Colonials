@@ -2495,6 +2495,9 @@ async fn load_wallpaper() -> Option<Texture2D> {
 
 #[macroquad::main(window_conf)]
 async fn main() {
+    // browser build: battle rolls and AI votes draw on crypto.getRandomValues (no RDRAND in wasm)
+    #[cfg(target_arch = "wasm32")]
+    sim::set_entropy_hook(storage::crypto_u64);
     if let Ok(font) = load_ttf_font_from_bytes(include_bytes!("../../../assets/fonts/PTSerif-Regular.ttf")) {
         set_default_font(font);
     }
