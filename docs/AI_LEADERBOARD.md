@@ -1,75 +1,98 @@
 # AI leaderboard and lessons learned (December 2026)
 
-This report ranks the eight playable battle AI scripts in `battle.exe` / `battle.wasm` and collects
-what headless testing taught us while reworking the Marshal script (style 11). Source of the
-numbers: the headless test `headless_battles` in `src/bin/battle/ai/marshal.rs`, run on
-2026-12-19 and 2026-12-20.
+This report ranks the ten playable battle AI scripts in `battle.exe` / `battle.wasm` and collects
+what headless testing taught us while reworking the Marshal script (style 11) and building the
+Rabble (12) and Swarm (13) scripts. Source of the numbers: the headless test `headless_battles` in
+`src/bin/battle/ai/marshal.rs`, run on 2026-12-19 and 2026-12-20.
 
 ## 1. Elo leaderboard
 
-Round robin: every script against every other script, as team 1 and as team 2, 30 battles per
-pairing. That is 56 pairings and 1 680 battles, 420 per script. Default parameters (fog of war,
-gunpowder, food, auto deployment, auto reinforce), a random seed block for each pairing.
-Every AI decision roll uses hardware entropy (see section 6); only the combat dice are seeded.
+Round robin (2026-12-20): every script against every other script, as team 1 and as team 2,
+15 battles per pairing. That is 90 pairings and 1 350 battles, 270 per script. Default parameters
+(fog of war, gunpowder, food, auto deployment, auto reinforce) with the free-alignment move rule
+(section 6). Combat dice and every AI decision draw hardware entropy: no seed anywhere.
 
 | Rank | AI | Elo | Win rate | As team 1 | As team 2 | Won-lost | Avg turns |
 |---|---|---|---|---|---|---|---|
-| 1 | **Marshal** (11) | **2068** | **96.2%** | 99.0% | 93.3% | 404-16 | 9.0 |
-| 2 | General (10) | 1649 | 68.1% | 74.8% | 61.4% | 286-134 | 11.2 |
-| 3 | Opportunist (7) | 1622 | 63.8% | 70.0% | 57.6% | 268-152 | 10.2 |
-| 4 | Flanker (5) | 1590 | 61.9% | 67.6% | 56.2% | 260-160 | 10.0 |
-| 5 | Aggressor (2) | 1443 | 44.5% | 45.7% | 43.3% | 187-233 | 10.8 |
-| 6 | Greedy (1) | 1316 | 31.4% | 26.7% | 36.2% | 132-288 | 10.8 |
-| 7 | Gunline (3) | 1231 | 23.3% | 19.5% | 27.1% | 98-322 | 12.2 |
-| 8 | Attrition (6) | 1082 | 10.7% | 7.6% | 13.8% | 45-375 | 10.6 |
+| 1 | **Marshal** (11) | **2105** | **96.3%** | 98.5% | 94.1% | 260-10 | 8.9 |
+| 2 | General (10) | 1701 | 70.7% | 84.4% | 57.0% | 191-79 | 11.4 |
+| 3 | Flanker (5) | 1678 | 68.9% | 77.0% | 60.7% | 186-84 | 9.8 |
+| 4 | Opportunist (7) | 1664 | 67.8% | 78.5% | 57.0% | 183-87 | 10.0 |
+| 5 | Swarm (13) | 1512 | 53.0% | 58.5% | 47.4% | 143-127 | 10.8 |
+| 6 | Aggressor (2) | 1521 | 52.6% | 51.1% | 54.1% | 142-128 | 10.3 |
+| 7 | Greedy (1) | 1391 | 38.9% | 34.1% | 43.7% | 105-165 | 10.7 |
+| 8 | Rabble (12) | 1200 | 21.9% | 21.5% | 22.2% | 59-211 | 9.9 |
+| 9 | Gunline (3) | 1140 | 17.0% | 13.3% | 20.7% | 46-224 | 12.1 |
+| 10 | Attrition (6) | 1089 | 13.0% | 10.4% | 15.6% | 35-235 | 10.7 |
 
-No battle was drawn. Elo: every script starts at 1500, 40 passes over all 1 680 results in random
-order with a falling K factor (16 down to about 3).
+Ranked by win rate. No battle was drawn. How battles ended: 1 149 by wiping out the enemy, 139 by
+starvation, 62 by a side left with only guns and no powder. Elo: every script starts at 1500,
+40 passes over all results in random order with a falling K factor (16 down to about 3).
+
+**Precision.** 270 games per script put each Elo within roughly ±40. A single head-to-head is 30
+games, so its win rate is good to about ±9 points: General, Flanker and Opportunist (within 40 Elo)
+and Swarm and Aggressor (within 10) could swap places in another run.
 
 ### Head to head
 
-Wins of the row script out of 60 (30 as team 1 + 30 as team 2) against the column script.
+Wins of the row script out of 30 (15 as team 1 + 15 as team 2) against the column script.
 
-| | Marshal | General | Opportunist | Flanker | Aggressor | Greedy | Gunline | Attrition |
-|---|---|---|---|---|---|---|---|---|
-| **Marshal** | - | 53 | 56 | 56 | 60 | 60 | 59 | 60 |
-| **General** | 7 | - | 40 | 36 | 44 | 50 | 56 | 53 |
-| **Opportunist** | 4 | 20 | - | 34 | 45 | 54 | 52 | 59 |
-| **Flanker** | 4 | 24 | 26 | - | 40 | 54 | 53 | 59 |
-| **Aggressor** | 0 | 16 | 15 | 20 | - | 41 | 38 | 57 |
-| **Greedy** | 0 | 10 | 6 | 6 | 19 | - | 35 | 56 |
-| **Gunline** | 1 | 4 | 8 | 7 | 22 | 25 | - | 31 |
-| **Attrition** | 0 | 7 | 1 | 1 | 3 | 4 | 29 | - |
+| | Marshal | General | Flanker | Opportunist | Swarm | Aggressor | Greedy | Rabble | Gunline | Attrition |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Marshal** | - | 23 | 28 | 30 | 30 | 29 | 30 | 30 | 30 | 30 |
+| **General** | 7 | - | 21 | 16 | 20 | 20 | 27 | 28 | 28 | 24 |
+| **Flanker** | 2 | 9 | - | 17 | 23 | 23 | 25 | 30 | 27 | 30 |
+| **Opportunist** | 0 | 14 | 13 | - | 21 | 20 | 27 | 30 | 28 | 30 |
+| **Swarm** | 0 | 10 | 7 | 9 | - | 16 | 18 | 26 | 28 | 29 |
+| **Aggressor** | 1 | 10 | 7 | 10 | 14 | - | 22 | 30 | 20 | 28 |
+| **Greedy** | 0 | 3 | 5 | 3 | 12 | 8 | - | 30 | 17 | 27 |
+| **Rabble** | 0 | 2 | 0 | 0 | 4 | 0 | 0 | - | 26 | 27 |
+| **Gunline** | 0 | 2 | 3 | 2 | 2 | 10 | 13 | 4 | - | 10 |
+| **Attrition** | 0 | 6 | 0 | 0 | 1 | 2 | 3 | 3 | 20 | - |
 
 ### Reading the table
 
-- **Marshal sits about 420 Elo above second place.** Its 16 losses: 7 to General, 4 each to
-  Opportunist and Flanker, 1 to Gunline. It never lost to Aggressor, Greedy or Attrition.
-- **The ranking is transitive.** Every script beats every script below it over 60 games; the
-  closest pairings are Opportunist-Flanker (34-26) and General-Flanker (36-24).
-- **Two tiers.** Marshal, General, Opportunist and Flanker win 60%+; the other four lose most of
-  their games, and the top three beat them almost every time.
-- **Gunline vs Attrition is a food stalemate.** Both hold in the fog, nobody advances, and about
-  half of their battles end when one side runs out of food: a coin flip (29-31).
+- **Marshal is still about 400 Elo clear.** Its 10 losses: 7 to General, 2 to Flanker, 1 to
+  Aggressor. General is the only script that beats it with any regularity (7 of 30).
+- **Swarm lands mid-table** next to Aggressor (16-14, a coin flip). It flattens the bottom four
+  (26-29 of 30) but loses clearly to every planner above it.
+- **Rabble beats the holding scripts and nothing else.** 26-4 over Gunline and 27-3 over
+  Attrition, mostly by starvation: its losses leave fewer mouths to feed while Gunline and
+  Attrition sit in the fog. Against anything that comes looking for it, it wins 0-4 of 30.
+- **Almost transitive.** The only cycles are inside the close groups: General beats Flanker 21-9
+  but only splits with Opportunist 16-14, and Opportunist loses to Flanker 13-17.
+- **Gunline vs Attrition** is no longer a coin flip (10-20 for Attrition, was 31-29 for Gunline).
+  Treat that as noise until a larger run confirms it.
+
+### Previous leaderboard (before Rabble, Swarm and free alignment)
+
+8 scripts, 30 battles per pairing (1 680 battles), combat dice seeded: Marshal 2068, General 1649,
+Opportunist 1622, Flanker 1590, Aggressor 1443, Greedy 1316, Gunline 1231, Attrition 1082. The
+order of the eight old scripts is unchanged except Flanker and Opportunist, which swapped within
+the noise.
 
 ## 2. Moving first
 
-The current rules (fog, food, gunpowder, deployment) give the first mover a real edge, but only to
-a script that can use it.
+The first mover has a real edge, but only a script that can use it gains from it.
 
 | Script | Team 1 | Team 2 | Gap |
 |---|---|---|---|
-| General | 74.8% | 61.4% | -13.4 |
-| Opportunist | 70.0% | 57.6% | -12.4 |
-| Flanker | 67.6% | 56.2% | -11.4 |
-| Marshal | 99.0% | 93.3% | **-5.7** |
-| Aggressor | 45.7% | 43.3% | -2.4 |
-| Greedy, Gunline, Attrition | | | team 2 *better* by 4 to 10 points |
+| General | 84.4% | 57.0% | -27.4 |
+| Opportunist | 78.5% | 57.0% | -21.5 |
+| Flanker | 77.0% | 60.7% | -16.3 |
+| Swarm | 58.5% | 47.4% | -11.1 |
+| Marshal | 98.5% | 94.1% | **-4.4** |
+| Rabble | 21.5% | 22.2% | +0.7 |
+| Aggressor | 51.1% | 54.1% | +3.0 |
+| Attrition | 10.4% | 15.6% | +5.2 |
+| Gunline | 13.3% | 20.7% | +7.4 |
+| Greedy | 34.1% | 43.7% | +9.6 |
 
 Team 1 fires the first volleys, including the opening blind fire into the enemy deployment rows,
 before team 2's guns have fired at all. The strong scripts turn that into an early gun advantage.
-Marshal's smaller gap is the main sign of its strength: as team 2 it still wins more often than
-any other script does as team 1. (The older lab study in `BATTLE_STRATEGY.md` found no first-mover
+Swarm gains from it too: moving first, its wave makes contact and fires the first big volley.
+Marshal's small gap is the main sign of its strength: as team 2 it still wins more often than any
+other script does as team 1. (The older lab study in `BATTLE_STRATEGY.md` found no first-mover
 advantage; it predates fog, food, gunpowder and deployment.)
 
 ## 3. What decides battles
@@ -146,19 +169,77 @@ Marshal's calculators (logic) build candidate plans; entropy picks among them. P
 The headless test prints these counts per battle (`Marshal decisions:` lines and a `DECISIONS`
 total).
 
-## 6. Testing method
+## 6. Rabble, Swarm and free alignment
+
+### Rabble (style 12): a leaderless levy
+
+An emergency draft or a band of low-spirited hired men, with no commander. Every soldier, gun
+crews included, gets a personality by hardware entropy the first time the band acts and keeps it
+for the whole battle (odds: reckless 30%, coward 30%, clueless 25%, smart 15%):
+
+- **Reckless:** fires at any target in reach, charges the nearest enemy, never retreats.
+- **Coward:** holds back; falls back when enemies come within a block or the band has lost 30%+.
+- **Clueless:** wanders, idles, fires at random; a clueless gun fires blind even with the enemy in
+  plain sight.
+- **Smart:** fires at the weakest target in reach; falls back when outnumbered up close, or as a
+  gun with enemy foot or horse in the next block.
+
+As in Marshal, the logic builds each soldier's options for the turn from his personality, each
+with a weight, and a hardware-entropy draw picks one. There are no volleys and no coordination.
+Rabble beats the holding scripts by outlasting them (its losses mean fewer mouths to feed); against
+anything that attacks it, it collapses.
+
+### Swarm (style 13): the human wave
+
+No thinking moves, only a drill. Logic decides everything; entropy only breaks true ties (equal
+volley size, equally empty lanes, equal squares).
+
+- **Phase 1, advance:** every foot and horse unit marches exactly one block forward a turn (horse
+  keeps the infantry's pace), into the lane with the fewest of its own men, so the rear fills the
+  gaps left by the dead. Units already in reach of the enemy hold and fire.
+- **Phase 2, rush:** once a block of the wave is next to an enemy block, horse that can reach it
+  rides in at full speed to join the volley, but only while that block holds 3 men or fewer and
+  leadership is left to fire that turn. The other horse rides up to the block behind, on standby.
+- **Volley:** every unit in reach fires at the enemy block the most shooters can hit.
+- **Guns** never advance. They fire at what the wave spots and bombard the enemy's back rows blind
+  otherwise; when powder drops under 30% of the start, blind fire stops and they shoot only at
+  sighted targets.
+
+What the tuning runs showed (20 battles a side against every script):
+
+| Version | Wins of 360 | Note |
+|---|---|---|
+| Phase 2 rush with no limit (5 a side only) | 43 of 90 (48%) | packed firing blocks: a volley hits every soldier in the block |
+| Rush capped at 3 men, volley turns only | **208 (58%)** | biggest gains vs General (14 vs 8 of 40), Aggressor, Opportunist |
+| Same, rush switched off (`MX_SWARM_NORUSH`) | 195 (54%) | |
+
+The low-powder rule ended the games Swarm lost with only empty guns left (5-9 per 90 battles
+before, none after).
+
+### Free alignment (movement rule, every script)
+
+A block is 3 squares wide and 2 deep; infantry fills one square, horse and guns a column of two.
+A horse or gun entering a block that has 2 or more free squares but no free column now gets one:
+the friendly infantry in the way step to other free squares of that block at no cost (squares
+picked at random, logged as "steps aside"). Before this rule a block with 4 scattered infantry
+could refuse a horse even with two squares free. Code: `realign_moves` in `sim.rs`; test
+`horse_entering_a_block_gets_a_column_from_free_alignment`.
+
+## 7. Testing method
 
 - `cargo test --release --bin battle headless_battles -- --ignored --nocapture`
 - Environment: `MX_T1` / `MX_T2` style ids, `MX_N` battles, `MX_SEED` first seed, `MX_DIR` log folder,
-  `MX_N1` / `MX_N2` nations. Each battle writes a full log and one perspective log per team.
-- **Randomness:** every AI decision roll (all scripts) goes through `ai_rand_below` / `ai_rand01`,
-  which use the CPU's hardware generator (RDRAND) when `set_ai_entropy(true)`. The headless test
-  turns that on by default; `MX_AISEED` keeps AI rolls on the seed for reproducible runs. The seed
-  still drives the combat dice (accuracy, damage spread). In the game itself everything is hardware
-  entropy.
+  `MX_N1` / `MX_N2` nations, `MX_ENTROPY` (combat dice on hardware entropy too). Each battle writes
+  a full log and one perspective log per team.
+- **Randomness.** In the game every roll is hardware entropy: combat dice, AI decisions and the
+  Setup screen's Random picks. The desktop build reads the CPU's generator (RDRAND), falling back to
+  OS-seeded randomness on CPUs without it; the browser build reads `crypto.getRandomValues` through
+  the play page. In tests, AI decisions use hardware entropy by default (`MX_AISEED` keeps them on
+  the seed); the combat dice follow the seed unless `MX_ENTROPY` is set. Only unit tests that call
+  `seed_rng` are reproducible.
 - **Sample size matters.** With entropy in the decisions, the same seeds give different battles.
-  Swings of 1-3 wins in 3-10 battle samples were noise every time we checked; 30 battles per
+  Swings of 1-3 wins in 3-10 battle samples were noise every time we checked; 15-30 battles per
   pairing per side is the smallest sample worth reading.
 - Other switches: `MX_NOSPOT` (no spotter denial), `MX_NOSILENTVOTE`, `MX_MASTER`, `MX_FOG`
-  (fog in the old duel tests).
+  (fog in the old duel tests), `MX_SWARM_NORUSH` (Swarm without phase 2).
 - Backup of the AI scripts before the entropy switch: `backup/ai-script-2026-12-20/`.
