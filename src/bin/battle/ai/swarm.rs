@@ -113,7 +113,7 @@ impl Battle {
     }
 
     /// Fire the largest volley available right now at one enemy block.
-    fn swarm_volley(&mut self, p: &Params) -> bool {
+    pub(super) fn swarm_volley(&mut self, p: &Params) -> bool {
         let team = self.active;
         let pool = self.pool().max(0) as usize;
         if pool == 0 {

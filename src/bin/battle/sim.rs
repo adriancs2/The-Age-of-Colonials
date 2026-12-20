@@ -106,7 +106,7 @@ pub const DEFAULTS: &[(&str, f32, &str)] = &[
     ("block_attack", 1.0, "1 = attack hits the target's whole block"),
     ("overflow", 1.0, "1 = excess damage carries to next soldier"),
     ("art_splash", 0.0, "1 = artillery hits everyone in the block"),
-    ("art_straight", 1.0, "1 = artillery fires only along its block column or row"),
+    ("art_straight", 2.0, "artillery line of fire: 2 = forward only (own block column / lane), 1 = own column or row (also sideways), 0 = any direction"),
     ("inf_acc_min", 0.0, "infantry accuracy roll min % (<=0 = miss)"),
     ("inf_acc_max", 110.0, "infantry accuracy roll max %"),
     ("cav_acc_min", 0.0, "cavalry accuracy roll min % (<=0 = miss)"),
@@ -115,6 +115,10 @@ pub const DEFAULTS: &[(&str, f32, &str)] = &[
     ("art_acc_max", 120.0, "artillery accuracy roll max %"),
     ("art_slot_spread", 1.0, "1 = guns' summed output (dmg x accuracy) lands point by point on random squares of the block; points on empty squares are lost"),
     ("acc_falloff", 5.0, "accuracy % lost per extra block of distance"),
+    ("art_ranging_step", 20.0, "artillery ranging: accuracy % added per earlier turn a gun fired at the same block (0 = off)"),
+    ("art_ranging_turns", 3.0, "artillery ranging: turns of fire on one block to reach full precision"),
+    ("art_ranging_forget", 2.0, "artillery ranging: a block's aim is forgotten after this many turns without firing at it; moving the gun forgets all"),
+    ("art_ranging_cap", 1.0, "1 = ranged roll capped at art_acc_max before distance falloff; 0 = final accuracy capped at art_acc_max after it"),
     ("volley_acc_bonus", 12.0, "volley accuracy % bonus coeff * ln(n) for n>=2"),
     ("volley_dmg_bonus", 0.25, "volley damage mult bonus coeff * ln(n) for n>=2"),
     ("volley_bonus_cap", 0.60, "max volley bonus fraction (+cap dmg, +100*cap% acc)"),
@@ -346,6 +350,10 @@ pub struct Battle {
     pub(crate) rabble_trait: Vec<(u8, u32, u8)>,
     /// Rabble: this turn's state per soldier, (team, unit id, turn, state).
     pub(crate) rabble_mood: Vec<(u8, u32, u32, u8)>,
+    /// Gunline (style 3) per team: phases, votes and bombardment state (see ai/gunline.rs).
+    pub(crate) gl: [GlState; 2],
+    /// Artillery ranging, per gun and target block: (gun id, block, turns fired there, last turn).
+    pub(crate) ranging: Vec<(u32, (i32, i32), u8, u32)>,
     /// Fog view: a copy that holds only what one team can see; actions taken on it are
     /// recorded in `acts` so they can be replayed on the real battle.
     fogged: bool,
@@ -419,6 +427,26 @@ pub fn nation_traits(key: Option<&str>) -> NationTraits {
     }
 }
 
+/// Gunline (style 3) state per team.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct GlState {
+    /// Phase-1 salvo pattern voted by entropy: 0 = not yet, 1 = alternate rows every turn,
+    /// 2 = two turns on a row, then the other row.
+    pub pattern: u8,
+    /// Enemy row (1 or 2) of the phase-1 salvo for the current turn, and that turn.
+    pub row: u8,
+    pub row_turn: u32,
+    /// Phase-1 bombardment rounds fired so far (one per turn).
+    pub rounds: u32,
+    /// Phase 2 (advance) started.
+    pub phase2: bool,
+    /// Advance voted by entropy: 0 = not yet, 1 = fast, 2 = slow (one row per turn).
+    pub advance: u8,
+    /// Phase-2 baseline bombardment: enemy row, turns in a row on it, last turn counted.
+    pub base_row: u8,
+    pub base_turns: u8,
+    pub base_turn: u32,
+}
 /// An action recorded on a fog view (see `Battle::fog_view`).
 #[derive(Clone, Debug)]
 pub enum Act {
@@ -440,7 +468,7 @@ impl Battle {
         let bh = p.i("block_h").max(1);
         let by_block = p.i("move_by_block") != 0;
         let range_blocks = p.i("range_in_blocks") != 0;
-        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], last_contact: [None, None], mx_master: [0, 0], rabble_trait: vec![], rabble_mood: vec![], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
+        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], last_contact: [None, None], mx_master: [0, 0], rabble_trait: vec![], rabble_mood: vec![], gl: [GlState::default(); 2], ranging: vec![], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
         let depth = p.i("deploy_rows").clamp(1, rows / 2);
         let mut id = 1;
         for team in [1u8, 2] {
@@ -848,6 +876,7 @@ impl Battle {
         let team = a.team;
         let (lo, hi) = Self::range(p, a);
         let straight = a.kind == Kind::Artillery && p.i("art_straight") != 0;
+        let forward_only = p.i("art_straight") >= 2;
         (0..self.units.len())
             .filter(|&j| self.units[j].team != team)
             .filter(|&j| {
@@ -857,7 +886,7 @@ impl Battle {
                     squares_at(a.kind, a.x, a.y).any(|(ax, ay)| {
                         squares_at(v.kind, v.x, v.y).any(|(vx, vy)| {
                             let (pa, pv) = if self.range_blocks { (self.block_of(ax, ay), self.block_of(vx, vy)) } else { ((ax, ay), (vx, vy)) };
-                            pa.0 == pv.0 || pa.1 == pv.1
+                            pa.0 == pv.0 || (!forward_only && pa.1 == pv.1)
                         })
                     })
                 }
@@ -898,6 +927,10 @@ impl Battle {
                     self.view_tag(lines);
                 }
             }
+        }
+        // a gun that moves loses all its ranging (its aim was set from where it stood)
+        if self.units[i].kind == Kind::Artillery {
+            self.ranging.retain(|r| r.0 != id);
         }
         let foe = 3 - self.units[i].team;
         let seen_before = self.record && self.sees(p, foe, &self.units[i]);
@@ -946,6 +979,53 @@ impl Battle {
     /// Artillery fires blind at a block it cannot see into: any gun in `ids` with the block in
     /// range (and in line) spends its shot. If enemies stand there it is a normal bombardment,
     /// otherwise the shot is wasted.
+    /// Artillery ranging bonus (accuracy %) for gun `id` firing at block `blk` this turn:
+    /// `art_ranging_step` per earlier turn it fired there, up to `art_ranging_turns` steps;
+    /// a block not fired at for more than `art_ranging_forget` turns starts over.
+    pub(crate) fn ranging_bonus(&self, p: &Params, id: u32, blk: (i32, i32)) -> f32 {
+        let step = p.get("art_ranging_step").max(0.0);
+        if step <= 0.0 {
+            return 0.0;
+        }
+        let forget = p.i("art_ranging_forget").max(1) as u32;
+        let turns = p.i("art_ranging_turns").max(0) as u8;
+        self.ranging
+            .iter()
+            .find(|r| r.0 == id && r.1 == blk && self.turn.saturating_sub(r.3) <= forget)
+            .map(|r| {
+                // fired there earlier this turn already (re-fire in one turn): same count as then
+                let n = if r.3 == self.turn { r.2.saturating_sub(1) } else { r.2 };
+                step * n.min(turns) as f32
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Record that gun `id` fired at block `blk` this turn (once per turn counts).
+    pub(crate) fn ranging_fired(&mut self, p: &Params, id: u32, blk: (i32, i32)) {
+        let turn = self.turn;
+        let forget = p.i("art_ranging_forget").max(1) as u32;
+        // forget entries far older than any forget window, to keep the list small
+        self.ranging.retain(|r| turn.saturating_sub(r.3) <= 8);
+        match self.ranging.iter_mut().find(|r| r.0 == id && r.1 == blk) {
+            Some(r) if r.3 == turn => {}
+            Some(r) => {
+                // still remembered: one more turn on this block; forgotten: start over
+                r.2 = if turn - r.3 <= forget { r.2.saturating_add(1) } else { 1 };
+                r.3 = turn;
+            }
+            None => self.ranging.push((id, blk, 1, turn)),
+        }
+    }
+    /// May a gun in block `from` fire at block `to` under `art_straight`? 2 = forward only
+    /// (same block column), 1 = same column or row, 0 = any direction. Range is checked apart.
+    pub fn art_line_ok(p: &Params, from: (i32, i32), to: (i32, i32)) -> bool {
+        match p.i("art_straight") {
+            0 => true,
+            1 => from.0 == to.0 || from.1 == to.1,
+            _ => from.0 == to.0,
+        }
+    }
+
     pub fn do_blind_fire(&mut self, p: &Params, ids: &[u32], block: (i32, i32)) -> Result<String, String> {
         let active = self.active;
         let in_blk = |b: &Self, v: &Unit| squares_at(v.kind, v.x, v.y).any(|(sx, sy)| b.block_of(sx, sy) == block);
@@ -970,7 +1050,7 @@ impl Battle {
             }
             let (lo, hi) = Self::range(p, a);
             let ab = b.block_of(a.x, a.y);
-            let straight = p.i("art_straight") == 0 || ab.0 == block.0 || ab.1 == block.1;
+            let straight = Self::art_line_ok(p, ab, block);
             let d = Self::dist_sq(p, ab, block);
             straight && d >= lo && d <= hi
         };
@@ -983,6 +1063,7 @@ impl Battle {
             if !self.spend_powder(active, Self::powder_cost(p, Kind::Artillery)) {
                 continue;
             }
+            self.ranging_fired(p, id, block); // the crew still adjusts its aim on the spot
             let u = &mut self.units[i];
             u.attacks += 1;
             u.spent += 1;
@@ -1106,6 +1187,7 @@ impl Battle {
         // Coordinated attack: every unit that joins (infantry, cavalry and artillery alike) counts
         // toward the volley bonus, which grows with ln(n) up to volley_bonus_cap.
         let (acc_bonus, dmg_mult) = Self::volley_bonuses(p, shooters.len());
+        let mut max_ranged = 0.0f32; // largest artillery ranging bonus in this volley (log)
         // Melee without powder: always hits (100%); half damage against foot and horse (at least
         // 1), 80% against gun crews, rounded half up; the volley damage bonus still applies.
         let melee_dmg = |b: &Self, a: usize, d: usize| -> i32 {
@@ -1134,7 +1216,29 @@ impl Battle {
             let dist = self.dist(p, i, j);
             let k = self.units[i].kind.key();
             let (lo, hi) = (p.get(&format!("{k}_acc_min")), p.get(&format!("{k}_acc_max")));
-            let roll = lo + (hi.max(lo) - lo) * rand01() - p.get("acc_falloff") * (dist - 1).max(0) as f32 + self.units[i].acc_mod as f32 + acc_bonus;
+            let mut base = lo + (hi.max(lo) - lo) * rand01();
+            let falloff = p.get("acc_falloff") * (dist - 1).max(0) as f32;
+            // artillery ranging: earlier turns of fire on this block raise the roll (capped)
+            let mut ranged = 0.0;
+            if self.units[i].kind == Kind::Artillery {
+                ranged = self.ranging_bonus(p, self.units[i].id, blk);
+                if ranged > 0.0 {
+                    max_ranged = max_ranged.max(ranged);
+                    base += ranged;
+                    if p.i("art_ranging_cap") != 0 {
+                        base = base.min(hi.max(lo));
+                    }
+                }
+            }
+            let mut aimed = base - falloff;
+            if ranged > 0.0 && p.i("art_ranging_cap") == 0 {
+                aimed = aimed.min(hi.max(lo));
+            }
+            let roll = aimed + self.units[i].acc_mod as f32 + acc_bonus;
+            if self.units[i].kind == Kind::Artillery {
+                let gid = self.units[i].id;
+                self.ranging_fired(p, gid, blk);
+            }
             let f = (roll / 100.0).max(0.0);
             let hit = f > 0.0;
             if !hit {
@@ -1258,6 +1362,7 @@ impl Battle {
         } else {
             String::new()
         };
+        let volley_tag = if max_ranged > 0.0 { format!("{volley_tag} [ranged in +{max_ranged:.0}% acc]") } else { volley_tag };
         // damage share by arm, as the victims could tell from the wounds (musket ball, carbine,
         // round shot): disclosed to the target side, which keeps the last mix in memory
         let out_sum: i32 = arm_out.iter().sum();
@@ -1462,8 +1567,8 @@ impl Battle {
         self.acts.clear(); // actions are recorded for replay within a turn
         if !self.fogged {
             let mut notes = self.mem_sightings(p);
-            if Self::fog_on(p) && self.ai_style_of(p, a) == 11 {
-                // Marshal: a suspected gun lane that stayed silent all enemy turn is cleared
+            if Self::fog_on(p) && matches!(self.ai_style_of(p, a), 11 | 3) {
+                // Marshal and Gunline: a suspected gun lane that stayed silent all enemy turn is cleared
                 notes.extend(self.mem_lane_silence(p, a).into_iter().map(|n| (a, n)));
             }
             if Self::fog_on(p) {
@@ -1571,6 +1676,7 @@ impl Battle {
         self.mx_master = v.mx_master;
         self.rabble_trait = v.rabble_trait;
         self.rabble_mood = v.rabble_mood;
+        self.gl = v.gl;
         r && self.replay(p, &v.acts)
     }
 }
@@ -1961,6 +2067,79 @@ mod tests {
         assert!(!b.reachable(&p, 0).keys().any(|q| b.block_of(q.0, q.1) == (0, 1)), "one free square is not room for a horse");
     }
 
+    #[test]
+    fn gunline_places_three_guns_per_lane_and_team_2_holds_two_to_four_back() {
+        for _ in 0..10 {
+            let mut p = Params::defaults();
+            p.set("t1_ai", 1.0);
+            p.set("t2_ai", 1.0);
+            p.set("t1_ai_style", 3.0);
+            p.set("t2_ai_style", 3.0);
+            let mut b = Battle::new(&p);
+            b.begin_deployment();
+            b.auto_place(&p, 1).unwrap();
+            b.auto_place(&p, 2).unwrap();
+            let per_lane = |team: u8, l: i32| b.units.iter().filter(|u| u.team == team && u.kind == Kind::Artillery && b.block_of(u.x, u.y).0 == l).count();
+            assert!((0..3).all(|l| per_lane(1, l) == 0 || per_lane(1, l) == 3), "team 1: 3 guns per lane");
+            assert_eq!(b.units.iter().filter(|u| u.team == 1 && u.kind == Kind::Artillery).count(), 6);
+            let held = b.reserve.iter().filter(|u| u.team == 2 && u.kind == Kind::Artillery).count();
+            assert!((2..=4).contains(&held), "team 2 holds 2-4 guns back, held {held}");
+            assert!((0..3).all(|l| per_lane(2, l) <= 3), "team 2: at most 3 guns per lane");
+            assert!(b.units.iter().filter(|u| u.kind != Kind::Artillery).count() == 36, "all foot and horse deploy");
+        }
+    }
+
+    #[test]
+    fn artillery_ranging_builds_per_block_alternates_forgets_and_resets_on_move() {
+        let p = Params::defaults();
+        let units = vec![mk_unit(1, 1, Kind::Artillery, 6, 0, 0), mk_unit(11, 2, Kind::Infantry, 7, 0, 17)];
+        let mut b = custom_battle(&p, units);
+        let (r1, r2) = ((0, 8), (0, 7));
+        // first shot at a block: no bonus; each later turn on it +20, up to 3 steps (+60)
+        for (turn, want) in [(1u32, 0.0f32), (2, 20.0), (3, 40.0), (4, 60.0), (5, 60.0)] {
+            b.turn = turn;
+            assert_eq!(b.ranging_bonus(&p, 1, r1), want, "turn {turn}");
+            b.ranging_fired(&p, 1, r1);
+        }
+        // alternating rows: each row keeps its own count (a gap of 2 turns is still remembered)
+        b.ranging.clear();
+        let mut got = vec![];
+        for turn in 1..=7u32 {
+            b.turn = turn;
+            let blk = if turn % 2 == 1 { r1 } else { r2 };
+            got.push(b.ranging_bonus(&p, 1, blk));
+            b.ranging_fired(&p, 1, blk);
+        }
+        assert_eq!(got, vec![0.0, 0.0, 20.0, 20.0, 40.0, 40.0, 60.0]);
+        // three turns without firing at a block (forget = 2): its aim is gone
+        b.turn = 10;
+        assert_eq!(b.ranging_bonus(&p, 1, r1), 0.0);
+        // moving the gun forgets every block
+        b.turn = 8;
+        assert!(b.ranging_bonus(&p, 1, r1) > 0.0);
+        b.pool = [9, 9];
+        let to = b.reachable(&p, 0).into_keys().next().unwrap();
+        b.do_move(&p, 1, to.0, to.1).unwrap();
+        assert_eq!(b.ranging_bonus(&p, 1, r1), 0.0);
+        assert_eq!(b.ranging_bonus(&p, 1, r2), 0.0);
+    }
+
+    #[test]
+    fn guns_fire_forward_only_by_default_sideways_when_art_straight_is_1() {
+        let mut p = Params::defaults();
+        // gun in lane 0, an enemy two lanes over in the same block row (2 blocks: in range)
+        let units = vec![mk_unit(1, 1, Kind::Artillery, 6, 0, 0), mk_unit(11, 2, Kind::Infantry, 7, 6, 0), mk_unit(12, 2, Kind::Infantry, 7, 0, 6)];
+        let b = custom_battle(&p, units.clone());
+        let tg: Vec<u32> = b.targets(&p, 0).iter().map(|&j| b.units[j].id).collect();
+        assert_eq!(tg, vec![12], "forward only: the enemy ahead in its lane, not the one to the side");
+        assert!(!b.clone().do_blind_fire(&p, &[1], (2, 0)).is_ok(), "no sideways blind fire either");
+        p.set("art_straight", 1.0);
+        let b = custom_battle(&p, units);
+        let mut tg: Vec<u32> = b.targets(&p, 0).iter().map(|&j| b.units[j].id).collect();
+        tg.sort();
+        assert_eq!(tg, vec![11, 12], "art_straight 1: along the row as well");
+    }
+
     fn custom_battle(p: &Params, units: Vec<Unit>) -> Battle {
         Battle {
             cols: p.i("blocks_x") * p.i("block_w"),
@@ -1996,6 +2175,8 @@ mod tests {
             mx_master: [0, 0],
             rabble_trait: vec![],
             rabble_mood: vec![],
+            gl: [GlState::default(); 2],
+            ranging: vec![],
             fogged: false,
             acts: vec![],
             mem: Default::default(),
@@ -2137,7 +2318,7 @@ mod tests {
         let mut p = Params::defaults();
         p.set("fog_of_war", 1.0);
         p.set("fog_range", 1.0);
-        for (style, moves) in [(3.0, false), (6.0, false), (2.0, true), (10.0, true)] {
+        for (style, moves) in [(6.0, false), (2.0, true), (10.0, true)] {
             p.set("t1_ai_style", style);
             let units = vec![mk_unit(1, 1, Kind::Infantry, 7, 0, 0), mk_unit(2, 1, Kind::Cavalry, 7, 3, 0), mk_unit(11, 2, Kind::Infantry, 7, 0, 17)];
             let mut b = custom_battle(&p, units);
@@ -2352,7 +2533,7 @@ mod tests {
         p.set("t1_level", 1.0);
         p.set("t1_gunpowder", 1.0);
         // style 1 "Greedy" -> FrontRow (nearest in-range row it cannot see; rows 1-2 are in
-        // sight and empty); style 3 "Gunline" -> BackRow (farthest)
+        // sight and empty); style 3 "Gunline" -> its super volley falls back to the farthest row in range
         for (style, want_by) in [(1.0, 3), (3.0, 6)] {
             p.set("t1_ai_style", style);
             let units = vec![mk_unit(1, 1, Kind::Artillery, 3, 0, 0), mk_unit(11, 2, Kind::Infantry, 40, 3, 16)];
@@ -2535,7 +2716,7 @@ mod tests {
         p.set("t2_level", 4.0);
         p.set("t1_leadership", 9.0);
 
-        for style in [2.0, 3.0, 10.0] {
+        for style in [2.0, 10.0] {
             p.set("t1_ai_style", style);
             p.set("t1_volley_attack_percentage", 100.0);
             let units = vec![

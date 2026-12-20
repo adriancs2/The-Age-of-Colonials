@@ -317,6 +317,8 @@ impl Battle {
         let hi = p.i(&format!("art_range_g{}", p.team(3 - team, "gunpowder").clamp(1, 4)));
         let mut cleared = vec![];
         let mut vote_notes: Vec<String> = vec![];
+        // Gunline presumes silence outright after SILENT_TURNS quiet enemy turns (no vote)
+        let presume = self.ai_style_of(p, team) == 3;
         for c in 0..lanes {
             let l = &self.mem[(team - 1) as usize].lanes[c as usize];
             if l.heard {
@@ -343,7 +345,7 @@ impl Battle {
                     //   plan 2 keep suspecting guns there (memory and blind fire stay)
                     // A kept lane is watched again for another SILENT_TURNS quiet turns.
                     // MX_NOSILENTVOTE (A/B tests): the old logic, always treat as silent
-                    let vote = std::env::var("MX_NOSILENTVOTE").is_err();
+                    let vote = std::env::var("MX_NOSILENTVOTE").is_err() && !presume;
                     let leave = !vote || super::ai_rand_below(2) == 0;
                     super::ai::note_decision(team, true, vote);
                     let was = l.guns;
@@ -352,10 +354,14 @@ impl Battle {
                     } else {
                         l.quiet = 0;
                     }
-                    let line = format!(
-                        "T{team} [AI] lane {c} quiet for {SILENT_TURNS} enemy turns: entropy vote plan 1 treat as silent (clear ~{was:.1} suspected gun(s), stop blind fire) | plan 2 keep suspecting guns -> plan {}",
-                        if leave { 1 } else { 2 }
-                    );
+                    let line = if vote {
+                        format!(
+                            "T{team} [AI] lane {c} quiet for {SILENT_TURNS} enemy turns: entropy vote plan 1 treat as silent (clear ~{was:.1} suspected gun(s), stop blind fire) | plan 2 keep suspecting guns -> plan {}",
+                            if leave { 1 } else { 2 }
+                        )
+                    } else {
+                        format!("T{team} [AI] lane {c} quiet for {SILENT_TURNS} enemy turns: presumed silent, no guns left there (clear ~{was:.1} suspected gun(s))")
+                    };
                     vote_notes.push(line);
                 }
             }

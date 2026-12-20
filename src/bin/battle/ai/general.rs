@@ -133,7 +133,7 @@ impl Battle {
                     for &j in &foes {
                         let jb = self.ai_blk(j);
                         let d = (jb.0 - db.0).abs() + (jb.1 - db.1).abs();
-                        let lane_ok = u.kind != Kind::Artillery || p.i("art_straight") == 0 || jb.0 == db.0 || jb.1 == db.1;
+                        let lane_ok = u.kind != Kind::Artillery || Self::art_line_ok(p, db, jb);
                         if d >= lo && d <= hi && lane_ok {
                             best_followup_atk = best_followup_atk.max(score_attack(i, db, j));
                         }

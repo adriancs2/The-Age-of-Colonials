@@ -45,7 +45,14 @@ impl Battle {
             self.undeploy(id).ok();
             self.log.pop();
         }
-        let how = if p.team(team, "ai") != 0 && self.ai_style_of(p, team) == 11 { self.marshal_place(p, team) } else { self.random_place(p, team) };
+        let ai = p.team(team, "ai") != 0;
+        let how = if ai && self.ai_style_of(p, team) == 11 {
+            self.marshal_place(p, team)
+        } else if ai && self.ai_style_of(p, team) == 3 && !super::gunline_old() {
+            self.gunline_place(p, team)
+        } else {
+            self.random_place(p, team)
+        };
         let placed = self.units.iter().filter(|u| u.team == team).count();
         let res = self.reserve.iter().filter(|u| u.team == team).count();
         let m = format!("T{team} auto placement ({how}): {placed} deployed, {res} in reserve");
@@ -61,7 +68,7 @@ impl Battle {
     }
 
     /// Place `id` on the first valid square of `cands`, in the order given. Returns success.
-    fn place_first(&mut self, p: &Params, id: u32, cands: &[(i32, i32)]) -> bool {
+    pub(super) fn place_first(&mut self, p: &Params, id: u32, cands: &[(i32, i32)]) -> bool {
         for &(x, y) in cands {
             if self.deploy_check(p, id, x, y).is_ok() {
                 self.deploy(p, id, x, y).ok();
@@ -312,6 +319,11 @@ impl Battle {
     fn reinforce_one(&mut self, p: &Params, team: u8, committed: &mut bool) -> bool {
         if p.team(team, "ai") != 0 && self.ai_style_of(p, team) == 11 && !super::mem_off() {
             return self.marshal_reinforce_one(p, team);
+        }
+        if p.team(team, "ai") != 0 && self.ai_style_of(p, team) == 3 && !super::gunline_old() {
+            if let Some(r) = self.gunline_reinforce_one(p, team) {
+                return r;
+            }
         }
         let t = (team - 1) as usize;
         let mut res: Vec<Unit> = self.reserve.iter().filter(|u| u.team == team).cloned().collect();

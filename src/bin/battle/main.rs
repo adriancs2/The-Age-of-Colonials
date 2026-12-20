@@ -662,9 +662,11 @@ impl App {
         }
         let (mut placed, mut left) = (0, 0);
         for id in ids {
-            let ok = squares.iter().any(|&(sx, sy)| {
-                self.b.deploy(&self.p, id, sx, sy).is_ok() || self.b.deploy(&self.p, id, sx, sy - 1).is_ok()
-            });
+            // every square of the block first; only then the "head one square up" placement for
+            // 2-long units, and only where the unit still ends inside the clicked block (an
+            // infantry man must never spill into the block above)
+            let ok = squares.iter().any(|&(sx, sy)| self.b.deploy(&self.p, id, sx, sy).is_ok())
+                || squares.iter().any(|&(sx, sy)| self.b.block_of(sx, sy - 1) == (bx, by) && self.b.deploy(&self.p, id, sx, sy - 1).is_ok());
             if ok { placed += 1 } else { left += 1 }
         }
         self.pick = None;
@@ -772,7 +774,7 @@ impl App {
             }
             let (lo, hi) = Battle::range(&self.p, u);
             let ub = self.b.block_of(u.x, u.y);
-            let line = self.p.i("art_straight") == 0 || ub.0 == blk.0 || ub.1 == blk.1;
+            let line = sim::Battle::art_line_ok(&self.p, ub, blk);
             let (dx, dy) = ((ub.0 - blk.0).abs(), (ub.1 - blk.1).abs());
             let d = if self.p.i("diagonal") != 0 { dx.max(dy) } else { dx + dy };
             line && d >= lo && d <= hi
@@ -1277,10 +1279,7 @@ impl App {
                                 })
                                 .min()
                                 .unwrap_or(0);
-                            let line_ok = u.kind != Kind::Artillery || p.i("art_straight") == 0 || {
-                                let (ub, cb) = (b.block_of(u.x, u.y), b.block_of(x, y));
-                                ub.0 == cb.0 || ub.1 == cb.1
-                            };
+                            let line_ok = u.kind != Kind::Artillery || sim::Battle::art_line_ok(p, b.block_of(u.x, u.y), b.block_of(x, y));
                             if d >= lo && d <= hi && line_ok {
                                 draw::diamond(&iso, x, y, 0.3, Color::new(0.75, 0.35, 0.25, 0.10));
                             }

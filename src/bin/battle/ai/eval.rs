@@ -34,7 +34,7 @@ impl Battle {
             let eb = self.ai_blk(j);
             let d = (eb.0 - at.0).abs() + (eb.1 - at.1).abs();
             let mut g = if d < lo { lo - d } else { (d - hi).max(0) };
-            if u.kind == Kind::Artillery && p.i("art_straight") != 0 && eb.0 != at.0 && eb.1 != at.1 {
+            if u.kind == Kind::Artillery && !Self::art_line_ok(p, at, eb) {
                 g += 1;
             }
             best = best.min(g);

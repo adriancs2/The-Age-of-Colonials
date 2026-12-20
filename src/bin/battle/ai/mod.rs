@@ -8,6 +8,7 @@ mod eval;
 mod greedy;
 mod marshal;
 mod general;
+mod gunline;
 mod rabble;
 mod strategist;
 mod swarm;
@@ -106,6 +107,13 @@ pub(crate) fn cached_vote(key: (u8, u32, u32)) -> bool {
     })
 }
 
+/// Has `cached_vote` already been cast for `key` (so a caller can log only the first time)?
+#[allow(dead_code)]
+pub(crate) fn cached_vote_seen(key: (u8, u32, u32)) -> bool {
+    let k = (key.0, key.1 | 0x8000_0000, key.2);
+    GUN_VOTES.with(|v| v.borrow().iter().any(|e| e.0 == k))
+}
+
 pub(crate) fn pending_note(s: String) {
     PENDING_NOTES.with(|n| n.borrow_mut().push(s));
 }
@@ -118,6 +126,11 @@ pub(crate) fn take_pending_notes() -> Vec<String> {
 #[allow(dead_code)]
 pub(crate) fn take_decisions() -> [[u32; 4]; 2] {
     DECISIONS.with(|c| c.replace([[0; 4]; 2]))
+}
+
+/// A/B switch for tests: MX_GUNLINE_OLD set = style 3 plays the original traits-scored Gunline.
+pub(crate) fn gunline_old() -> bool {
+    std::env::var("MX_GUNLINE_OLD").is_ok()
 }
 
 /// Is `idx` a script that can still be played?
@@ -194,8 +207,8 @@ impl Battle {
             }
             return self.fogged_ai(p, |b| b.ai_step_marshal(p) || b.ai_scout(p) || b.ai_blind_bombard(p));
         }
-        if style == 12 || style == 13 {
-            // Rabble / Swarm: no commander, so no scouting plan or doctrine; each unit fends for itself
+        if (style == 3 && !gunline_old()) || style == 12 || style == 13 {
+            // Gunline / Rabble / Swarm: no commander, so no scouting plan or doctrine; each unit fends for itself
             return self.fogged_ai(p, |b| b.ai_step_raw(p));
         }
         if style == 10 {
@@ -549,6 +562,9 @@ impl Battle {
         }
         if style == 11 {
             return self.ai_step_marshal(p);
+        }
+        if style == 3 && !gunline_old() {
+            return self.ai_step_gunline(p);
         }
         if style == 12 {
             return self.ai_step_rabble(p);

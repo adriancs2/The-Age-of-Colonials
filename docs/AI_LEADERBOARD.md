@@ -1,100 +1,106 @@
 # AI leaderboard and lessons learned (December 2026)
 
-This report ranks the ten playable battle AI scripts in `battle.exe` / `battle.wasm` and collects
-what headless testing taught us while reworking the Marshal script (style 11) and building the
-Rabble (12) and Swarm (13) scripts. Source of the numbers: the headless test `headless_battles` in
-`src/bin/battle/ai/marshal.rs`, run on 2026-12-19 and 2026-12-20.
+This report ranks the eleven playable battle AI scripts in `battle.exe` / `battle.wasm` (game
+version 1.3) and collects what headless testing taught us while reworking Marshal (style 11),
+building Rabble (12), Swarm (13) and Strategist (14), and rebuilding Gunline (3). Source of the
+numbers: the headless test `headless_battles` in `src/bin/battle/ai/marshal.rs`, run between
+2026-12-19 and 2026-12-21. Artillery rules and formulas: `ARTILLERY.md`.
 
 ## 1. Elo leaderboard
 
-Round robin (2026-12-20): every script against every other script, as team 1 and as team 2,
-15 battles per pairing. That is 90 pairings and 1 350 battles, 270 per script. Default parameters
-(fog of war, gunpowder, food, auto deployment, auto reinforce) with the free-alignment move rule
-(section 6). Combat dice and every AI decision draw hardware entropy: no seed anywhere.
+Round robin (2026-12-21, game version 1.3): every script against every other script, as team 1
+and as team 2, 15 battles per pairing. That is 110 pairings and 1 650 battles, 300 per script.
+Default parameters: fog of war, gunpowder, food, auto deployment, auto reinforce, free alignment,
+guns firing forward only, artillery ranging (section 7). Combat dice and every AI decision draw
+hardware entropy: no seed anywhere.
 
 | Rank | AI | Elo | Win rate | As team 1 | As team 2 | Won-lost | Avg turns |
 |---|---|---|---|---|---|---|---|
-| 1 | **Marshal** (11) | **2105** | **96.3%** | 98.5% | 94.1% | 260-10 | 8.9 |
-| 2 | General (10) | 1701 | 70.7% | 84.4% | 57.0% | 191-79 | 11.4 |
-| 3 | Flanker (5) | 1678 | 68.9% | 77.0% | 60.7% | 186-84 | 9.8 |
-| 4 | Opportunist (7) | 1664 | 67.8% | 78.5% | 57.0% | 183-87 | 10.0 |
-| 5 | Swarm (13) | 1512 | 53.0% | 58.5% | 47.4% | 143-127 | 10.8 |
-| 6 | Aggressor (2) | 1521 | 52.6% | 51.1% | 54.1% | 142-128 | 10.3 |
-| 7 | Greedy (1) | 1391 | 38.9% | 34.1% | 43.7% | 105-165 | 10.7 |
-| 8 | Rabble (12) | 1200 | 21.9% | 21.5% | 22.2% | 59-211 | 9.9 |
-| 9 | Gunline (3) | 1140 | 17.0% | 13.3% | 20.7% | 46-224 | 12.1 |
-| 10 | Attrition (6) | 1089 | 13.0% | 10.4% | 15.6% | 35-235 | 10.7 |
+| 1 | **Strategist** (14) | **2081** | **93.7%** | 98.7% | 88.7% | 281-19 | 8.6 |
+| 2 | Marshal (11) | 1969 | 88.0% | 95.3% | 80.7% | 264-36 | 9.6 |
+| 3 | General (10) | 1625 | 61.3% | 68.7% | 54.0% | 184-116 | 10.7 |
+| 4 | Opportunist (7) | 1616 | 60.3% | 70.7% | 50.0% | 181-119 | 9.8 |
+| 5 | Flanker (5) | 1556 | 55.0% | 65.3% | 44.7% | 165-135 | 10.1 |
+| 6 | Swarm (13) | 1547 | 54.7% | 66.0% | 43.3% | 164-136 | 11.5 |
+| 7 | Aggressor (2) | 1477 | 46.3% | 50.0% | 42.7% | 139-161 | 9.9 |
+| 8 | Gunline (3) | 1424 | 41.0% | 52.0% | 30.0% | 123-177 | 11.0 |
+| 9 | Greedy (1) | 1344 | 33.7% | 32.7% | 34.7% | 101-199 | 10.0 |
+| 10 | Rabble (12) | 1008 | 11.3% | 9.3% | 13.3% | 34-266 | 9.3 |
+| 11 | Attrition (6) | 852 | 4.7% | 5.3% | 4.0% | 14-286 | 10.3 |
 
-Ranked by win rate. No battle was drawn. How battles ended: 1 149 by wiping out the enemy, 139 by
-starvation, 62 by a side left with only guns and no powder. Elo: every script starts at 1500,
-40 passes over all results in random order with a falling K factor (16 down to about 3).
+Ranked by win rate. No battle was drawn. How battles ended: 1 513 by wiping out the enemy, 74 by a
+side left with only guns and no powder, 63 by starvation. Elo: every script starts at 1500, 40
+passes over all results in random order with a falling K factor (16 down to about 3).
 
-**Precision.** 270 games per script put each Elo within roughly ±40. A single head-to-head is 30
-games, so its win rate is good to about ±9 points: General, Flanker and Opportunist (within 40 Elo)
-and Swarm and Aggressor (within 10) could swap places in another run.
+**Precision.** 300 games per script put each Elo within roughly ±40. A single head-to-head is 30
+games, so its win rate is good to about ±9 points: General and Opportunist, and Flanker and Swarm,
+could swap places in another run.
 
 ### Head to head
 
 Wins of the row script out of 30 (15 as team 1 + 15 as team 2) against the column script.
 
-| | Marshal | General | Flanker | Opportunist | Swarm | Aggressor | Greedy | Rabble | Gunline | Attrition |
-|---|---|---|---|---|---|---|---|---|---|---|
-| **Marshal** | - | 23 | 28 | 30 | 30 | 29 | 30 | 30 | 30 | 30 |
-| **General** | 7 | - | 21 | 16 | 20 | 20 | 27 | 28 | 28 | 24 |
-| **Flanker** | 2 | 9 | - | 17 | 23 | 23 | 25 | 30 | 27 | 30 |
-| **Opportunist** | 0 | 14 | 13 | - | 21 | 20 | 27 | 30 | 28 | 30 |
-| **Swarm** | 0 | 10 | 7 | 9 | - | 16 | 18 | 26 | 28 | 29 |
-| **Aggressor** | 1 | 10 | 7 | 10 | 14 | - | 22 | 30 | 20 | 28 |
-| **Greedy** | 0 | 3 | 5 | 3 | 12 | 8 | - | 30 | 17 | 27 |
-| **Rabble** | 0 | 2 | 0 | 0 | 4 | 0 | 0 | - | 26 | 27 |
-| **Gunline** | 0 | 2 | 3 | 2 | 2 | 10 | 13 | 4 | - | 10 |
-| **Attrition** | 0 | 6 | 0 | 0 | 1 | 2 | 3 | 3 | 20 | - |
+| | Strat | Marsh | Gener | Oppor | Flank | Swarm | Aggre | Gunli | Greed | Rabbl | Attri |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **Strategist** | - | 20 | 28 | 26 | 29 | 29 | 30 | 29 | 30 | 30 | 30 |
+| **Marshal** | 10 | - | 26 | 29 | 28 | 26 | 30 | 25 | 30 | 30 | 30 |
+| **General** | 2 | 4 | - | 15 | 19 | 15 | 21 | 25 | 26 | 28 | 29 |
+| **Opportunist** | 4 | 1 | 15 | - | 18 | 13 | 24 | 21 | 26 | 30 | 29 |
+| **Flanker** | 1 | 2 | 11 | 12 | - | 13 | 21 | 19 | 27 | 30 | 29 |
+| **Swarm** | 1 | 4 | 15 | 17 | 17 | - | 16 | 19 | 20 | 27 | 28 |
+| **Aggressor** | 0 | 0 | 9 | 6 | 9 | 14 | - | 20 | 22 | 30 | 29 |
+| **Gunline** | 1 | 5 | 5 | 9 | 11 | 11 | 10 | - | 17 | 27 | 27 |
+| **Greedy** | 0 | 0 | 4 | 4 | 3 | 10 | 8 | 13 | - | 30 | 29 |
+| **Rabble** | 0 | 0 | 2 | 0 | 0 | 3 | 0 | 3 | 0 | - | 26 |
+| **Attrition** | 0 | 0 | 1 | 1 | 1 | 2 | 1 | 3 | 1 | 4 | - |
 
 ### Reading the table
 
-- **Marshal is still about 400 Elo clear.** Its 10 losses: 7 to General, 2 to Flanker, 1 to
-  Aggressor. General is the only script that beats it with any regularity (7 of 30).
-- **Swarm lands mid-table** next to Aggressor (16-14, a coin flip). It flattens the bottom four
-  (26-29 of 30) but loses clearly to every planner above it.
-- **Rabble beats the holding scripts and nothing else.** 26-4 over Gunline and 27-3 over
-  Attrition, mostly by starvation: its losses leave fewer mouths to feed while Gunline and
-  Attrition sit in the fog. Against anything that comes looking for it, it wins 0-4 of 30.
-- **Almost transitive.** The only cycles are inside the close groups: General beats Flanker 21-9
-  but only splits with Opportunist 16-14, and Opportunist loses to Flanker 13-17.
-- **Gunline vs Attrition** is no longer a coin flip (10-20 for Attrition, was 31-29 for Gunline).
-  Treat that as noise until a larger run confirms it.
+- **Strategist leads Marshal by about 110 Elo** and beat it 20-10 (18-12 in the previous run). It
+  lost only 9 games to the other nine scripts; Marshal lost 26.
+- **Gunline rose from 17% to 41%** after its rebuild (section 8): from second-last to eighth. It
+  beats Greedy, Rabble and Attrition, holds 9-11 of 30 against the middle group, and took 5 games
+  off Marshal, the most of any script below second place.
+- **Swarm improved to 54.7%** (from 49.3% in the previous run) and now beats Opportunist and Flanker 17-13.
+- **Rabble lost its main prey.** Gunline no longer sits in the fog waiting to starve, so Rabble's
+  starvation wins are gone (3-27 against Gunline, was 26-4); it still beats Attrition 26-4.
+- **Attrition is last at 4.7%.** Its patient reserve (it commits foot and horse only after a
+  quarter of its army is lost) is kept on purpose as a style.
+- **Almost transitive.** Cycles only inside close groups: General and Opportunist split 15-15,
+  Swarm beats Opportunist 17-13 and splits with General 15-15, while General edges Flanker 19-11.
 
-### Previous leaderboard (before Rabble, Swarm and free alignment)
+### Earlier leaderboards
 
-8 scripts, 30 battles per pairing (1 680 battles), combat dice seeded: Marshal 2068, General 1649,
-Opportunist 1622, Flanker 1590, Aggressor 1443, Greedy 1316, Gunline 1231, Attrition 1082. The
-order of the eight old scripts is unchanged except Flanker and Opportunist, which swapped within
-the noise.
+| Run | Scripts | Battles | Top of the table |
+|---|---|---|---|
+| 2026-12-20 (before forward-only fire, ranging, new Gunline) | 11 | 1 650 | Strategist 2098, Marshal 2026, Opportunist 1669, General 1636, Flanker 1600; Gunline 12.3% |
+| 2026-12-20 (before Strategist) | 10 | 1 350 | Marshal 2105, General 1701, Flanker 1678, Opportunist 1664; Gunline 17% |
+| 2026-12-20 (first, 8 scripts, combat dice seeded) | 8 | 1 680 | Marshal 2068, General 1649, Opportunist 1622, Flanker 1590; Gunline 23% |
 
 ## 2. Moving first
 
-The first mover has a real edge, but only a script that can use it gains from it.
+The first mover has a real edge, and since guns fire forward only it has grown for most scripts.
 
 | Script | Team 1 | Team 2 | Gap |
 |---|---|---|---|
-| General | 84.4% | 57.0% | -27.4 |
-| Opportunist | 78.5% | 57.0% | -21.5 |
-| Flanker | 77.0% | 60.7% | -16.3 |
-| Swarm | 58.5% | 47.4% | -11.1 |
-| Marshal | 98.5% | 94.1% | **-4.4** |
-| Rabble | 21.5% | 22.2% | +0.7 |
-| Aggressor | 51.1% | 54.1% | +3.0 |
-| Attrition | 10.4% | 15.6% | +5.2 |
-| Gunline | 13.3% | 20.7% | +7.4 |
-| Greedy | 34.1% | 43.7% | +9.6 |
+| Swarm | 66.0% | 43.3% | -22.7 |
+| Gunline | 52.0% | 30.0% | -22.0 |
+| Opportunist | 70.7% | 50.0% | -20.7 |
+| Flanker | 65.3% | 44.7% | -20.6 |
+| General | 68.7% | 54.0% | -14.7 |
+| Marshal | 95.3% | 80.7% | -14.6 |
+| Strategist | 98.7% | 88.7% | **-10.0** |
+| Aggressor | 50.0% | 42.7% | -7.3 |
+| Attrition | 5.3% | 4.0% | -1.3 |
+| Greedy | 32.7% | 34.7% | +2.0 |
+| Rabble | 9.3% | 13.3% | +4.0 |
 
-Team 1 fires the first volleys, including the opening blind fire into the enemy deployment rows,
-before team 2's guns have fired at all. The strong scripts turn that into an early gun advantage.
-Swarm gains from it too: moving first, its wave makes contact and fires the first big volley.
-Marshal's small gap is the main sign of its strength: as team 2 it still wins more often than any
-other script does as team 1. (The older lab study in `BATTLE_STRATEGY.md` found no first-mover
-advantage; it predates fog, food, gunpowder and deployment.)
-
+Team 1 fires the first volleys, including the opening bombardment of the enemy deployment rows,
+before team 2's guns have fired at all. Scripts built around an opening strike (Gunline's salvo,
+Swarm's wave) gain the most from it. Strategist's gap is the smallest among the strong scripts: as
+team 2 it still wins more often than every other script except Marshal does as team 1. (The older
+lab study in `BATTLE_STRATEGY.md` found no first-mover advantage; it predates fog, food, gunpowder
+and deployment.)
 ## 3. What decides battles
 
 ### The artillery duel in turns 1-4
@@ -225,7 +231,50 @@ picked at random, logged as "steps aside"). Before this rule a block with 4 scat
 could refuse a horse even with two squares free. Code: `realign_moves` in `sim.rs`; test
 `horse_entering_a_block_gets_a_column_from_free_alignment`.
 
-## 7. Testing method
+## 7. Rule changes in version 1.3
+
+- **Guns fire forward only** (`art_straight` = 2): a gun hits only blocks in its own lane. The
+  old rule (lane or row, so also sideways) is `art_straight` = 1.
+- **Artillery ranging**: each earlier turn a gun fired at the same block adds +20 accuracy, up to
+  +60 after three turns, capped at its best roll before the distance falloff; alternating between
+  two blocks keeps both; moving forgets all of it.
+- **AI pacing**: the gap after an AI action is the longer of its delay parameter and the
+  animations still playing.
+- **Batch placement fix**: shift-picked reserve units placed into a block all land in that block.
+
+Details and formulas: `ARTILLERY.md`.
+
+## 8. Strategist and the new Gunline
+
+### Strategist (style 14)
+
+Marshal's situation calculators and plan generators, but instead of an equal-odds entropy vote it
+plays every candidate plan forward (3 sample games each, on copies of its own fogged view, the
+rest of its turn plus the enemy's reply with the enemy modelled as Marshal) and runs the plan that
+scores best. Anything that improves how Marshal builds or runs plans improves Strategist too;
+changes to Marshal's vote do not carry over. Its think takes about a second in the browser; it now
+starts once the animations have finished, so nothing on screen is skipped.
+
+### Gunline (style 3), rebuilt
+
+- **Deployment**: 3 guns per lane (one block each), lanes and primary row by entropy; team 2 holds
+  2-4 guns back for turn 1. All foot and horse deploy, horse first.
+- **Phase 1, at least 4 bombardment rounds**: each lane's guns fire one salvo a turn at the
+  enemy's row 1 or 2, pattern voted once (alternate every turn, or two turns per row); lanes with
+  remembered enemy guns are shelled on their row. Spotted threats by logic (cavalry within two
+  blocks of reaching us, infantry within one, else the densest block). Foot and horse hold rows
+  3-4.
+- **Phase 2**: guns spread evenly over the lanes; advance voted once (fast, or slow one row a
+  turn); every action is an entropy vote among: volley the nearest enemy block, baseline
+  bombardment (row voted, then persist or change, at most 2 turns per row), or move plus
+  coordinated volley at one of the three densest visible blocks.
+
+The earlier single-lane massed battery (6 guns in one lane) looked strong in turns 1-2 and then
+faded: with forward-only fire it covered one lane in three, overkilled single blocks and made the
+best target on the field. The original traits-scored Gunline can still be run for comparison
+with the environment switch `MX_GUNLINE_OLD`; a variant from 2026-12-21 is kept in
+`backup/ai-script-2026-12-21/`.
+## 9. Testing method
 
 - `cargo test --release --bin battle headless_battles -- --ignored --nocapture`
 - Environment: `MX_T1` / `MX_T2` style ids, `MX_N` battles, `MX_SEED` first seed, `MX_DIR` log folder,
@@ -241,5 +290,9 @@ could refuse a horse even with two squares free. Code: `realign_moves` in `sim.r
   Swings of 1-3 wins in 3-10 battle samples were noise every time we checked; 15-30 battles per
   pairing per side is the smallest sample worth reading.
 - Other switches: `MX_NOSPOT` (no spotter denial), `MX_NOSILENTVOTE`, `MX_MASTER`, `MX_FOG`
-  (fog in the old duel tests), `MX_SWARM_NORUSH` (Swarm without phase 2).
+  (fog in the old duel tests), `MX_SWARM_NORUSH` (Swarm without phase 2), `MX_GUNLINE_OLD`
+  (the original traits-scored Gunline).
+- **Leaderboard runs** use a worker pool: one job per pairing, 7 battle processes at a time on an
+  8-thread CPU (one thread left free), slowest pairings (Strategist, Marshal) first. 1 650 battles
+  take about 16 minutes on an i7-4770S.
 - Backup of the AI scripts before the entropy switch: `backup/ai-script-2026-12-20/`.

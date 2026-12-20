@@ -149,7 +149,7 @@ fn gap(b: &Battle, p: &Params, i: usize, at: (i32, i32)) -> i32 {
         let eb = blk(b, j);
         let d = bd(eb, at);
         let mut g = if d < lo { lo - d } else { (d - hi).max(0) };
-        if u.kind == Kind::Artillery && p.i("art_straight") != 0 && eb.0 != at.0 && eb.1 != at.1 {
+        if u.kind == Kind::Artillery && !Battle::art_line_ok(p, at, eb) {
             g += 1; // needs a lane
         }
         best = best.min(g);
