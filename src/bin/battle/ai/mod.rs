@@ -8,6 +8,8 @@ mod eval;
 mod greedy;
 mod marshal;
 mod general;
+mod rabble;
+mod swarm;
 mod traits;
 
 use traits::AI_TRAITS;
@@ -30,13 +32,15 @@ pub const AI_STYLES: &[&str] = &[
     "GunDrop",
     "General",
     "Marshal",
+    "Rabble",
+    "Swarm",
 ];
 
 /// Scripts that can still be picked, in picker order. The numbers stay fixed so saved settings
 /// keep pointing at the same script; SimAI (0), Artillery (4), Reservist (8) and GunDrop (9) were
 /// retired as near-copies of Greedy, Gunline and the baseline scorer. A saved number outside this
 /// list falls back to "Random" on the setup screen.
-pub const AI_STYLE_IDS: &[usize] = &[1, 2, 3, 5, 6, 7, 10, 11];
+pub const AI_STYLE_IDS: &[usize] = &[1, 2, 3, 5, 6, 7, 10, 11, 12, 13];
 
 thread_local! {
     /// Marshal decision tally per team: [plan picked by logic (one candidate), plan picked by
@@ -184,6 +188,10 @@ impl Battle {
                 return true;
             }
             return self.fogged_ai(p, |b| b.ai_step_marshal(p) || b.ai_scout(p) || b.ai_blind_bombard(p));
+        }
+        if style == 12 || style == 13 {
+            // Rabble / Swarm: no commander, so no scouting plan or doctrine; each unit fends for itself
+            return self.fogged_ai(p, |b| b.ai_step_raw(p));
         }
         if style == 10 {
             // General scouts first and holds its guns until scouts have moved.
@@ -536,6 +544,12 @@ impl Battle {
         }
         if style == 11 {
             return self.ai_step_marshal(p);
+        }
+        if style == 12 {
+            return self.ai_step_rabble(p);
+        }
+        if style == 13 {
+            return self.ai_step_swarm(p);
         }
         self.ai_step_traits(p, &AI_TRAITS[style - 2])
     }

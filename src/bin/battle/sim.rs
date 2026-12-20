@@ -27,7 +27,7 @@ pub const DEFAULTS: &[(&str, f32, &str)] = &[
     ("t1_powder", 600.0, "T1 total gunpowder (C): one army reserve every shot draws from, never refilled"),
     ("t1_food", 250.0, "T1 total food: every soldier eats 1 per turn; an army whose food runs out loses"),
     ("t1_ai", 1.0, "T1 controlled by AI (0/1)"),
-    ("t1_ai_style", 10.0, "T1 AI script (1 Greedy, 2 Aggressor, 3 Gunline, 5 Flanker, 6 Attrition, 7 Opportunist, 10 General, 11 Marshal)"),
+    ("t1_ai_style", 10.0, "T1 AI script (1 Greedy, 2 Aggressor, 3 Gunline, 5 Flanker, 6 Attrition, 7 Opportunist, 10 General, 11 Marshal, 12 Rabble, 13 Swarm)"),
     ("t1_volley_attack_percentage", -1.0, "T1 AI volley % (-1 = profile default, 0-100 = override)"),
     ("t2_leadership", 9.0, "T2 leadership attacks / turn"),
     ("t2_infantry", 12.0, "T2 infantry"),
@@ -38,7 +38,7 @@ pub const DEFAULTS: &[(&str, f32, &str)] = &[
     ("t2_powder", 600.0, "T2 total gunpowder (C): one army reserve every shot draws from, never refilled"),
     ("t2_food", 250.0, "T2 total food: every soldier eats 1 per turn; an army whose food runs out loses"),
     ("t2_ai", 1.0, "T2 controlled by AI (0/1)"),
-    ("t2_ai_style", 10.0, "T2 AI script (1 Greedy, 2 Aggressor, 3 Gunline, 5 Flanker, 6 Attrition, 7 Opportunist, 10 General, 11 Marshal)"),
+    ("t2_ai_style", 10.0, "T2 AI script (1 Greedy, 2 Aggressor, 3 Gunline, 5 Flanker, 6 Attrition, 7 Opportunist, 10 General, 11 Marshal, 12 Rabble, 13 Swarm)"),
     ("t2_volley_attack_percentage", -1.0, "T2 AI volley % (-1 = profile default, 0-100 = override)"),
     ("inf_lv1_hp", 4.0, "infantry L1 HP"),
     ("inf_lv1_off", 2.0, "infantry L1 offense"),
@@ -342,6 +342,10 @@ pub struct Battle {
     /// Marshal master strategy per team, voted once per battle by entropy: 0 = not voted yet,
     /// 1 = screen 1 block away from the guns (a gap block in front), 2 = stay close to the guns.
     pub(crate) mx_master: [u8; 2],
+    /// Rabble (style 12): each soldier's lifelong personality, (team, unit id, trait).
+    pub(crate) rabble_trait: Vec<(u8, u32, u8)>,
+    /// Rabble: this turn's state per soldier, (team, unit id, turn, state).
+    pub(crate) rabble_mood: Vec<(u8, u32, u32, u8)>,
     /// Fog view: a copy that holds only what one team can see; actions taken on it are
     /// recorded in `acts` so they can be replayed on the real battle.
     fogged: bool,
@@ -436,7 +440,7 @@ impl Battle {
         let bh = p.i("block_h").max(1);
         let by_block = p.i("move_by_block") != 0;
         let range_blocks = p.i("range_in_blocks") != 0;
-        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], last_contact: [None, None], mx_master: [0, 0], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
+        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], last_contact: [None, None], mx_master: [0, 0], rabble_trait: vec![], rabble_mood: vec![], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
         let depth = p.i("deploy_rows").clamp(1, rows / 2);
         let mut id = 1;
         for team in [1u8, 2] {
@@ -517,6 +521,57 @@ impl Battle {
             sx >= 0 && sy >= 0 && sx < self.cols && sy < self.rows && self.unit_at(sx, sy).map(|i| self.units[i].id == ignore).unwrap_or(true)
         })
     }
+    /// Free alignment (block movement): can a 2-square unit (horse, gun) of `team` stand at
+    /// (x, y) once the friendly infantry in that column step to other free squares of the same
+    /// block? Returns the infantry moves (unit index, new square), assigned at random among the
+    /// free squares, or None when the column holds anything else or the block lacks room.
+    pub(crate) fn realign_moves(&self, kind: Kind, team: u8, x: i32, y: i32, mover: u32, shuffle: bool) -> Option<Vec<(usize, (i32, i32))>> {
+        if !self.by_block || kind.len() < 2 || x < 0 || y < 0 || x >= self.cols || y + kind.len() - 1 >= self.rows {
+            return None;
+        }
+        let b = self.block_of(x, y);
+        if b != self.block_of(x, y + kind.len() - 1) {
+            return None;
+        }
+        let col: Vec<(i32, i32)> = squares_at(kind, x, y).collect();
+        let mut movers = vec![];
+        for &(sx, sy) in &col {
+            if let Some(j) = self.unit_at(sx, sy) {
+                let v = &self.units[j];
+                if v.id == mover {
+                    continue;
+                }
+                if v.team != team || v.kind != Kind::Infantry {
+                    return None;
+                }
+                movers.push(j);
+            }
+        }
+        if movers.is_empty() {
+            return None; // nothing to shuffle (it either fits already or is off the board)
+        }
+        let mut free: Vec<(i32, i32)> = vec![];
+        for fy in b.1 * self.bh..(b.1 + 1) * self.bh {
+            for fx in b.0 * self.bw..(b.0 + 1) * self.bw {
+                if !col.contains(&(fx, fy)) && self.unit_at(fx, fy).map(|j| self.units[j].id == mover).unwrap_or(true) {
+                    free.push((fx, fy));
+                }
+            }
+        }
+        if free.len() < movers.len() {
+            return None;
+        }
+        Some(
+            movers
+                .into_iter()
+                .map(|j| {
+                    let k = if shuffle { rand_below(free.len()) } else { 0 };
+                    (j, free.swap_remove(k))
+                })
+                .collect(),
+        )
+    }
+
     fn dist_sq(p: &Params, a: (i32, i32), b: (i32, i32)) -> i32 {
         let (dx, dy) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
         if p.i("diagonal") != 0 {
@@ -765,7 +820,7 @@ impl Battle {
             }
             for y in b.1 * self.bh..(b.1 + 1) * self.bh {
                 for x in b.0 * self.bw..(b.0 + 1) * self.bw {
-                    if self.fits(u.kind, x, y, u.id) {
+                    if self.fits(u.kind, x, y, u.id) || self.realign_moves(u.kind, u.team, x, y, u.id, false).is_some() {
                         out.insert((x, y), c);
                     }
                 }
@@ -826,6 +881,24 @@ impl Battle {
     fn do_move_raw(&mut self, p: &Params, id: u32, x: i32, y: i32) -> Result<String, String> {
         let i =self.idx(id).ok_or("no such unit")?;
         let cost = *self.reachable(p, i).get(&(x, y)).ok_or("square not reachable")?;
+        // free alignment: a horse or gun entering a block whose free squares are not stacked
+        // in one column gets room as the infantry there shuffle within the block (no cost)
+        if !self.fits(self.units[i].kind, x, y, id) {
+            let (kind, team) = (self.units[i].kind, self.units[i].team);
+            let moves = self.realign_moves(kind, team, x, y, id, true).ok_or("no room in that block")?;
+            for (j, (nx, ny)) in moves {
+                let (ox, oy) = (self.units[j].x, self.units[j].y);
+                self.units[j].x = nx;
+                self.units[j].y = ny;
+                let m = format!("T{team} infantry #{} steps aside ({ox},{oy}) -> ({nx},{ny}) to make room", self.units[j].id);
+                self.log.push(m.clone());
+                if self.record {
+                    let mut lines = [None, None];
+                    lines[(team - 1) as usize] = Some(m);
+                    self.view_tag(lines);
+                }
+            }
+        }
         let foe = 3 - self.units[i].team;
         let seen_before = self.record && self.sees(p, foe, &self.units[i]);
         let u = &mut self.units[i];
@@ -1496,6 +1569,8 @@ impl Battle {
         self.auto_turn = v.auto_turn;
         self.last_contact = v.last_contact;
         self.mx_master = v.mx_master;
+        self.rabble_trait = v.rabble_trait;
+        self.rabble_mood = v.rabble_mood;
         r && self.replay(p, &v.acts)
     }
 }
@@ -1749,6 +1824,22 @@ fn hw_entropy_u64() -> u64 {
         k.set(n);
         n
     });
+    // native without RDRAND: SipHash keyed by OS randomness (std seeds RandomState from the OS)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(c);
+        h.write_u64(clock_seed());
+        return h.finish();
+    }
+    // last resort (wasm page without the crypto hook): clock mixed with the counter
+    #[allow(unreachable_code)]
+    let c = ENTROPY_CTR.with(|k| {
+        let n = k.get().wrapping_add(1);
+        k.set(n);
+        n
+    });
     let mut z = clock_seed() ^ c.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (&c as *const u64 as u64);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -1809,6 +1900,12 @@ pub fn ai_rand_below(n: usize) -> usize {
     rand_below(n)
 }
 
+/// Always hardware entropy, whatever the seeding (UI random pickers).
+#[allow(dead_code)]
+pub fn hw_below(n: usize) -> usize {
+    (hw_entropy_u64() % n.max(1) as u64) as usize
+}
+
 pub fn ai_rand01() -> f32 {
     ai_rand_below(1_000_000) as f32 / 1_000_000.0
 }
@@ -1825,6 +1922,43 @@ mod tests {
 
     fn mk_unit(id: u32, team: u8, kind: Kind, hp: i32, x: i32, y: i32) -> Unit {
         Unit { id, team, kind, hp, x, y, traveled: 0, attacks: 0, spent: 0, off_mod: 0, def_mod: 0, acc_mod: 0, ammo: -1 }
+    }
+
+    #[test]
+    fn horse_entering_a_block_gets_a_column_from_free_alignment() {
+        let p = Params::defaults();
+        // block (0,1) = squares x 0-2, y 2-3: four infantry leave (0,3) and (1,2) free, no free column
+        let units = vec![
+            mk_unit(1, 1, Kind::Cavalry, 7, 0, 0),
+            mk_unit(2, 1, Kind::Infantry, 7, 0, 2),
+            mk_unit(3, 1, Kind::Infantry, 7, 1, 3),
+            mk_unit(4, 1, Kind::Infantry, 7, 2, 2),
+            mk_unit(5, 1, Kind::Infantry, 7, 2, 3),
+            mk_unit(11, 2, Kind::Infantry, 7, 0, 17),
+        ];
+        let mut b = custom_battle(&p, units);
+        assert!(b.reachable(&p, 0).contains_key(&(1, 2)), "the horse may enter the block via free alignment");
+        b.do_move(&p, 1, 1, 2).expect("move with realignment");
+        let mut squares = std::collections::HashSet::new();
+        for u in &b.units {
+            for s in squares_at(u.kind, u.x, u.y) {
+                assert!(squares.insert(s), "two units on square {s:?}");
+            }
+        }
+        assert_eq!((b.units[0].x, b.units[0].y), (1, 2));
+        assert!(b.units[1..5].iter().all(|u| b.block_of(u.x, u.y) == (0, 1)), "infantry stay in their block");
+        // a full block (five infantry + nothing to spare) still refuses the horse
+        let units = vec![
+            mk_unit(1, 1, Kind::Cavalry, 7, 0, 0),
+            mk_unit(2, 1, Kind::Infantry, 7, 0, 2),
+            mk_unit(3, 1, Kind::Infantry, 7, 1, 3),
+            mk_unit(4, 1, Kind::Infantry, 7, 2, 2),
+            mk_unit(5, 1, Kind::Infantry, 7, 2, 3),
+            mk_unit(6, 1, Kind::Infantry, 7, 0, 3),
+            mk_unit(11, 2, Kind::Infantry, 7, 0, 17),
+        ];
+        let b = custom_battle(&p, units);
+        assert!(!b.reachable(&p, 0).keys().any(|q| b.block_of(q.0, q.1) == (0, 1)), "one free square is not room for a horse");
     }
 
     fn custom_battle(p: &Params, units: Vec<Unit>) -> Battle {
@@ -1860,6 +1994,8 @@ mod tests {
             mx_queue: [vec![], vec![]],
             last_contact: [None, None],
             mx_master: [0, 0],
+            rabble_trait: vec![],
+            rabble_mood: vec![],
             fogged: false,
             acts: vec![],
             mem: Default::default(),

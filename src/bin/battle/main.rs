@@ -55,14 +55,9 @@ fn nation_key_label(k: &str) -> String {
     }
 }
 
-/// Cheap time-seeded xorshift index, for the Setup screen's "Random" picker choices.
+/// Hardware-entropy index, for the Setup screen's "Random" picker choices.
 fn rand_index(n: usize) -> usize {
-    // wall clock too: get_time() is ~0 at startup, which would repeat the same picks every launch
-    let mut x = ((get_time() * 1e9) as u64) ^ platform_time::epoch_nanos() ^ 0x9E3779B97F4A7C15 ^ (n as u64).wrapping_mul(0xBF58476D1CE4E5B9);
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    (x % n.max(1) as u64) as usize
+    sim::hw_below(n)
 }
 
 /// Pick a random nation key, avoiding `avoid` (the other team's nation) when possible.
