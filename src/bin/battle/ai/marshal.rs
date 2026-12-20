@@ -38,7 +38,7 @@ pub(crate) const POWDER_DRY: i32 = 1;
 /// the fewest shooters still expected to deal that much.
 const ENOUGH: f32 = 2.1;
 /// Max candidate plans kept in the voting pool per planning cycle.
-const MAX_CANDIDATE_PLANS: usize = 5;
+const MAX_CANDIDATE_PLANS: usize = 15;
 
 /// Short display names for Marshal's tactical plan families (shown on the AI-vs-AI HUD).
 pub const MARSHAL_PLAN_NAMES: &[&str] = &[
@@ -519,13 +519,20 @@ impl Battle {
 
         // Keep only the highest-urgency tier present so passive plans don't dilute urgent strikes,
         // deduplicate identical step sequences, and cap the candidate list for hardware-entropy voting.
-        let best_tier = candidates.iter().map(|c| c.priority_tier).min().unwrap_or(3);
-        candidates.retain(|c| c.priority_tier <= best_tier);
-        let mut unique: Vec<CandidatePlan> = Vec::with_capacity(MAX_CANDIDATE_PLANS);
+        // Strategist weighs every tier by rollout (urgent tiers first), so it keeps them all.
+        let strategist = self.is_strategist(p, self.active);
+        let cap = if strategist { super::strategist::MAX_PLANS } else { MAX_CANDIDATE_PLANS };
+        if strategist {
+            candidates.sort_by_key(|c| c.priority_tier);
+        } else {
+            let best_tier = candidates.iter().map(|c| c.priority_tier).min().unwrap_or(3);
+            candidates.retain(|c| c.priority_tier <= best_tier);
+        }
+        let mut unique: Vec<CandidatePlan> = Vec::with_capacity(cap);
         for c in candidates {
             if !unique.iter().any(|u| u.steps == c.steps) {
                 unique.push(c);
-                if unique.len() >= MAX_CANDIDATE_PLANS {
+                if unique.len() >= cap {
                     break;
                 }
             }
@@ -555,7 +562,15 @@ impl Battle {
         if candidates.is_empty() {
             return false;
         }
-        let pick_ix = if candidates.len() == 1 { 0 } else { ai_rand_below(candidates.len()) };
+        let rollout = candidates.len() > 1 && self.is_strategist(p, self.active);
+        let pick_ix = if candidates.len() == 1 {
+            0
+        } else if rollout {
+            let plans: Vec<Vec<MxStep>> = candidates.iter().map(|c| c.steps.clone()).collect();
+            self.st_pick(p, &plans)
+        } else {
+            ai_rand_below(candidates.len())
+        };
         let chosen = &candidates[pick_ix];
         let a = (self.active - 1) as usize;
         // tally: the plan vote itself, and the scored choice inside the chosen plan if it had one
@@ -576,7 +591,9 @@ impl Battle {
                 .enumerate()
                 .map(|(idx, pl)| format!("plan {}: {}", idx + 1, pl.describe(self)))
                 .collect();
-            let method = if candidates.len() > 1 {
+            let method = if rollout {
+                format!("rollout search picked plan {} of {}", pick_ix + 1, candidates.len())
+            } else if candidates.len() > 1 {
                 format!("entropy vote picked plan {} of {}", pick_ix + 1, candidates.len())
             } else {
                 "only candidate -> plan 1".to_string()

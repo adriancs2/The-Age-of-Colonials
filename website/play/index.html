@@ -22,17 +22,14 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem;
       border-bottom: 1px solid rgba(199,162,82,0.2);
     }
-    #meter {
-      display: inline-block; vertical-align: middle; width: 220px; height: 10px; margin: 0 10px;
-      background: #0b0907; border: 1px solid rgba(199,162,82,0.45); border-radius: 2px; overflow: hidden;
-    }
-    #meter > div { height: 100%; width: 0; background: var(--gold); transition: width 0.15s linear; }
-    #meter.busy > div { width: 30%; animation: slide 1.1s ease-in-out infinite alternate; }
-    @keyframes slide { from { margin-left: 0; } to { margin-left: 70%; } }
     #stage { position: relative; width: 100%; height: calc(100vh - 78px); background: #0b0907; }
     canvas#glcanvas {
       display: block; width: 100%; height: 100%; outline: none;
       background: #0b0907;
+    }
+    #ver {
+      position: absolute; right: 10px; bottom: 8px; pointer-events: none;
+      color: var(--dim); opacity: 0.7; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 0.75rem;
     }
     #err {
       display: none; position: absolute; inset: 0; padding: 24px; overflow: auto;
@@ -47,9 +44,10 @@
     <span>Battle Simulator &middot; Phase 1 &middot; WASM</span>
     <a href="../index.html#how-to-play" id="howtoplay-link">How to Play</a>
   </div>
-  <div id="status"><span id="status-text">Downloading battle.wasm&hellip;</span><span id="meter"><div></div></span><span id="status-num"></span></div>
+  <div id="status">Game is loading, hold on a moment&hellip;</div>
   <div id="stage">
     <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="ver">v1.2</div>
     <div id="err"></div>
   </div>
 
@@ -90,10 +88,6 @@
   <script>
     (function () {
       var statusEl = document.getElementById("status");
-      var textEl = document.getElementById("status-text");
-      var numEl = document.getElementById("status-num");
-      var meterEl = document.getElementById("meter");
-      var fillEl = meterEl.firstElementChild;
       var errEl = document.getElementById("err");
       var canvas = document.getElementById("glcanvas");
 
@@ -110,69 +104,14 @@
       canvas.addEventListener("mousedown", function () { canvas.focus(); });
       canvas.focus();
 
-      function mb(n) { return (n / 1048576).toFixed(1) + " MB"; }
-
-      function started() {
-        meterEl.style.display = "none";
-        numEl.textContent = "";
-        textEl.textContent = "battle.wasm running (click the canvas to focus keyboard input).";
-      }
-
-      // Download battle.wasm ourselves so the bytes can be counted, then hand the finished file
-      // to miniquad's load() as a blob URL (it fetches that instantly from memory).
-      // The size to measure against: Content-Length when the server sends the file uncompressed;
-      // when it is compressed (Content-Encoding) that header counts compressed bytes, so the size
-      // remembered from the last visit is used instead, and with neither the meter just animates.
-      function download(url) {
-        return fetch(url, { cache: "no-cache" }).then(function (res) {
-          if (!res.ok) throw new Error("HTTP " + res.status + " for " + url);
-          var len = parseInt(res.headers.get("Content-Length") || "0", 10);
-          var encoded = !!res.headers.get("Content-Encoding");
-          var remembered = 0;
-          try { remembered = parseInt(localStorage.getItem("aoc:wasm-size") || "0", 10); } catch (e) {}
-          var total = (!encoded && len > 0) ? len : remembered;
-          if (!res.body || !res.body.getReader) {
-            meterEl.className = "busy";
-            return res.arrayBuffer();
-          }
-          if (!total) meterEl.className = "busy";
-          var reader = res.body.getReader(), chunks = [], got = 0;
-          function pump() {
-            return reader.read().then(function (r) {
-              if (r.done) return;
-              chunks.push(r.value);
-              got += r.value.length;
-              if (total && got <= total) {
-                var pct = Math.floor(100 * got / total);
-                fillEl.style.width = pct + "%";
-                numEl.textContent = pct + "%  (" + mb(got) + " / " + mb(total) + ")";
-              } else {
-                meterEl.className = "busy";
-                numEl.textContent = mb(got);
-              }
-              return pump();
-            });
-          }
-          return pump().then(function () {
-            try { localStorage.setItem("aoc:wasm-size", String(got)); } catch (e) {}
-            var all = new Uint8Array(got), at = 0;
-            chunks.forEach(function (c) { all.set(c, at); at += c.length; });
-            return all.buffer;
-          });
-        });
-      }
-
-      download("battle.wasm").then(function (buf) {
-        meterEl.className = "";
-        fillEl.style.width = "100%";
-        textEl.textContent = "Starting battle.wasm\u2026";
-        numEl.textContent = mb(buf.byteLength);
-        var blobUrl = URL.createObjectURL(new Blob([buf], { type: "application/wasm" }));
-        load(blobUrl);
-        setTimeout(started, 800);
-      }).catch(function (e) {
-        showError(e && e.message ? e.message : e);
-      });
+      load("battle.wasm");
+      // miniquad gives no "started" callback; the first rendered frame clears the line
+      var t0 = setInterval(function () {
+        if (typeof wasm_exports !== "undefined" && wasm_exports) {
+          clearInterval(t0);
+          statusEl.textContent = "Game running (click the battlefield to focus keyboard input).";
+        }
+      }, 300);
     })();
   </script>
 </body>

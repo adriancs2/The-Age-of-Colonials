@@ -1168,6 +1168,19 @@ impl App {
         self.anims.retain(|_, (_, t0)| time - *t0 < ANIM_FIRE.max(ANIM_HURT).max(ANIM_MELEE));
     }
 
+    /// Seconds until every running animation (fire, melee, hurt, death) has finished.
+    fn anim_left(&self, time: f32) -> f32 {
+        let len = |kind: u8| match kind {
+            ANIM_KIND_FIRE => ANIM_FIRE,
+            ANIM_KIND_MELEE => ANIM_MELEE,
+            ANIM_KIND_HURT => ANIM_HURT,
+            _ => 0.0,
+        };
+        let a = self.anims.values().map(|&(k, t0)| len(k) - (time - t0)).fold(0.0, f32::max);
+        let d = self.ghosts.iter().map(|(_, t0)| ANIM_DIE - (time - t0)).fold(0.0, f32::max);
+        a.max(d)
+    }
+
     fn reset_anims(&mut self) {
         self.snap = self.b.units.iter().map(|u| (u.id, u.clone())).collect();
         self.ghosts.clear();
@@ -1313,7 +1326,7 @@ impl App {
                 let script = if self.ai_on(1) && self.ai_on(2) {
                     let style = p.team(team, "ai_style") as i32;
                     let mut n = format!("AI: {}", sim::ai_style_name(style));
-                    if style == 11 && b.ai_plan[t].0 == b.turn {
+                    if (style == 11 || style == 14) && b.ai_plan[t].0 == b.turn {
                         let plan = b.ai_plan[t].1;
                         n += &format!(" ({})", sim::marshal_plan_name(plan));
                     }
@@ -2548,8 +2561,12 @@ async fn main() {
 
         // AI / auto-battle pacing
         if app.screen == Screen::Battle && app.b.winner.is_none() && app.ai_on(app.b.active) {
-            app.ai_timer -= get_frame_time();
-            if app.ai_timer <= 0.0 {
+            // capped: a long frame (a slow AI think) must not eat the next gap and fire a burst
+            app.ai_timer -= get_frame_time().min(0.1);
+            // the gap after an action is the longer of its delay parameter and the animations it
+            // started (fire, melee, hurt, death), so every animation plays out before the next
+            // action; auto-play keeps its fast pace
+            if app.ai_timer <= 0.0 && (app.auto_play || app.anim_left(time) <= 0.0) {
                 app.ai_timer = if app.auto_play { 0.04 } else { 0.25 };
                 let p = app.p.clone();
                 // AI-controlled sides always reinforce from their reserve

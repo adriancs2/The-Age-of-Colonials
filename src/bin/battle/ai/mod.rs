@@ -9,6 +9,7 @@ mod greedy;
 mod marshal;
 mod general;
 mod rabble;
+mod strategist;
 mod swarm;
 mod traits;
 
@@ -34,13 +35,14 @@ pub const AI_STYLES: &[&str] = &[
     "Marshal",
     "Rabble",
     "Swarm",
+    "Strategist",
 ];
 
 /// Scripts that can still be picked, in picker order. The numbers stay fixed so saved settings
 /// keep pointing at the same script; SimAI (0), Artillery (4), Reservist (8) and GunDrop (9) were
 /// retired as near-copies of Greedy, Gunline and the baseline scorer. A saved number outside this
 /// list falls back to "Random" on the setup screen.
-pub const AI_STYLE_IDS: &[usize] = &[1, 2, 3, 5, 6, 7, 10, 11, 12, 13];
+pub const AI_STYLE_IDS: &[usize] = &[1, 2, 3, 5, 6, 7, 10, 11, 12, 13, 14];
 
 thread_local! {
     /// Marshal decision tally per team: [plan picked by logic (one candidate), plan picked by
@@ -51,6 +53,9 @@ thread_local! {
 
 /// Count one Marshal decision for `team`. `inner`: a scored sub-decision (else a plan vote).
 pub(crate) fn note_decision(team: u8, inner: bool, entropy: bool) {
+    if strategist::in_rollout() {
+        return;
+    }
     let k = (inner as usize) * 2 + entropy as usize;
     DECISIONS.with(|c| {
         let mut v = c.get();
@@ -557,7 +562,8 @@ impl Battle {
     /// The script a team plays; a retired or unknown number plays as General.
     pub(crate) fn ai_style_of(&self, p: &Params, team: u8) -> usize {
         let s = p.team(team, "ai_style");
-        if ai_style_valid(s) { s as usize } else { 10 }
+        // Strategist (14) shares all of Marshal's behaviour; only its plan choice differs
+        if s == 14 { 11 } else if ai_style_valid(s) { s as usize } else { 10 }
     }
 
     /// Planned volley (General and Marshal): for every visible enemy block, gather the units
