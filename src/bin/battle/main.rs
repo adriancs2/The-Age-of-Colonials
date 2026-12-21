@@ -56,9 +56,9 @@ fn nation_key_label(k: &str) -> String {
 }
 
 /// AI script picker order: the Elo leaderboard ranking (v1.3 round robin, docs/AI_LEADERBOARD.md),
-/// Strategist, Marshal, General, Opportunist, Flanker, Swarm, Aggressor, Gunline, Greedy, Rabble,
-/// Attrition. Shown after Random, three to a row.
-const AI_PICKER_ORDER: [usize; 11] = [14, 11, 10, 7, 5, 13, 2, 3, 1, 12, 6];
+/// weakest first: Attrition, Rabble, Greedy, Gunline, Aggressor, Swarm, Flanker, Opportunist,
+/// General, Marshal, Strategist. Shown after Random, three to a row.
+const AI_PICKER_ORDER: [usize; 11] = [6, 12, 1, 3, 2, 13, 5, 7, 10, 11, 14];
 
 /// Hardware-entropy index, for the Setup screen's "Random" picker choices.
 fn rand_index(n: usize) -> usize {
@@ -487,7 +487,7 @@ impl App {
                 ("Select nation", team, opts)
             }
             Picker::AiScript(team) => {
-                // Random first, then the scripts in Elo leaderboard order (docs/AI_LEADERBOARD.md)
+                // Random first, then the scripts in Elo leaderboard order, weakest first
                 let mut opts = vec!["Random".to_string()];
                 opts.extend(AI_PICKER_ORDER.iter().map(|&s| sim::ai_style_name(s as i32).to_string()));
                 ("Select AI script", team, opts)
