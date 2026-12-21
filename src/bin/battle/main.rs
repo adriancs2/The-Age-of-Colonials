@@ -55,6 +55,11 @@ fn nation_key_label(k: &str) -> String {
     }
 }
 
+/// AI script picker order: the Elo leaderboard ranking (v1.3 round robin, docs/AI_LEADERBOARD.md),
+/// Strategist, Marshal, General, Opportunist, Flanker, Swarm, Aggressor, Gunline, Greedy, Rabble,
+/// Attrition. Shown after Random, three to a row.
+const AI_PICKER_ORDER: [usize; 11] = [14, 11, 10, 7, 5, 13, 2, 3, 1, 12, 6];
+
 /// Hardware-entropy index, for the Setup screen's "Random" picker choices.
 fn rand_index(n: usize) -> usize {
     sim::hw_below(n)
@@ -482,8 +487,9 @@ impl App {
                 ("Select nation", team, opts)
             }
             Picker::AiScript(team) => {
-                let mut opts: Vec<String> = sim::AI_STYLE_IDS.iter().map(|&s| sim::ai_style_name(s as i32).to_string()).collect();
-                opts.push("Random".to_string());
+                // Random first, then the scripts in Elo leaderboard order (docs/AI_LEADERBOARD.md)
+                let mut opts = vec!["Random".to_string()];
+                opts.extend(AI_PICKER_ORDER.iter().map(|&s| sim::ai_style_name(s as i32).to_string()));
                 ("Select AI script", team, opts)
             }
         };
@@ -538,15 +544,17 @@ impl App {
             }
             Picker::AiScript(team) => {
                 // Random stays "Random" on the Setup screen; the script is drawn at each battle start
-                self.ai_random[(team - 1) as usize] = i == random_i;
-                let style = if i == random_i { 0 } else { sim::AI_STYLE_IDS[i] as i32 };
-                if i != random_i {
+                // option 0 is Random, the rest follow AI_PICKER_ORDER
+                let random = i == 0;
+                self.ai_random[(team - 1) as usize] = random;
+                let style = if random { 0 } else { AI_PICKER_ORDER[i - 1] as i32 };
+                if !random {
                     let pi = Params::index(&format!("t{team}_ai_style")).unwrap();
                     self.p.vals[pi] = style as f32;
                     self.bufs[pi] = fmt(style as f32);
                     save_params(&self.p);
                 }
-                let name = if i == random_i { "Random" } else { sim::ai_style_name(style) };
+                let name = if random { "Random" } else { sim::ai_style_name(style) };
                 self.note(format!("Team {team} AI script: {name}"), false);
             }
         }
@@ -1333,24 +1341,30 @@ impl App {
                 } else {
                     None
                 };
-                let mut lines = vec![format!("Total attacks: {} / {quota}", b.pool[t]), format!("Total gunpowder: {powder}"), format!("Total food: {food}")];
+                // header rows: the nation first, then the AI script (AI vs AI only)
+                let nation = match self.nations[t].as_deref() {
+                    Some(k) => format!("Nation: {}", nation_key_label(k)),
+                    None => "Nation: Default".to_string(),
+                };
+                let mut lines = vec![nation];
                 if let Some(n) = &script {
-                    lines.insert(0, n.clone());
+                    lines.push(n.clone());
                 }
+                lines.extend([format!("Total attacks: {} / {quota}", b.pool[t]), format!("Total gunpowder: {powder}"), format!("Total food: {food}")]);
                 let wmax = lines.iter().map(|l| measure_text(l, None, 15, 1.0).width).fold(0.0, f32::max);
                 // keep it on screen and clear of the reserve trays on the left
                 let right = self.map_area().w - wmax - 24.0;
                 let x = (at.x - wmax / 2.0 - 8.0).min(right).max(TRAY_W.min(right));
-                let extra = if script.is_some() { 18.0 } else { 0.0 };
+                let o = lines.len() - 3; // header rows above the three supply rows
+                let extra = 18.0 * o as f32;
                 // team 2's box sits above its general: grow it upwards
                 let y = if team == 2 { at.y - extra } else { at.y };
                 let r = Rect::new(x.round(), y.round(), wmax + 16.0, 60.0 + extra);
                 draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.55));
                 draw_rectangle_lines(r.x, r.y, r.w, r.h, 1.0, draw::team_coat(team));
                 let low = b.powder[t] >= 0 && b.powder[t] < b.powder_start[t] / 5;
-                let o = lines.len() - 3;
-                if o == 1 {
-                    draw_text(&lines[0], r.x + 8.0, r.y + 17.0, 15.0, GOLD_BRAID);
+                for (k, line) in lines.iter().take(o).enumerate() {
+                    draw_text(line, r.x + 8.0, r.y + 17.0 + 18.0 * k as f32, 15.0, GOLD_BRAID);
                 }
                 let ty = r.y + extra;
                 draw_text(&lines[o], r.x + 8.0, ty + 17.0, 15.0, TEXT);
