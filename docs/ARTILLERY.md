@@ -232,7 +232,7 @@ kills waits about 2 s before the next action. Auto-play ignores the animation wa
 | Flanker, Opportunist | blind fire at one of the two farthest rows at random; Opportunist's guns stay back while foot and horse spot for them |
 | Attrition, General | blind fire at the farthest row in range |
 | **Marshal** | counter-battery from memory: shells the block it believes fullest (no target lock), raises suspected rows on unseen hits, clears silent lanes, shifts guns to lanes that need them (entropy vote on stay or shift), kills or hides from spotters, team 2 holds back at least 2 guns |
-| **Strategist** | Marshal's gun plans, chosen by playing each plan forward instead of a vote |
+| **Strategist** | Marshal's gun plans plus hiding spotted guns, chosen by playing each plan forward; near-equal plans go to an entropy vote |
 | **Gunline** | one massed battery in a lane chosen by entropy (team 2 holds 2-4 guns back for turn 1); super volleys at the block it believes fullest, entropy on ties; shells a lane with remembered enemy guns until it goes silent, then shifts to the next remembered gun lane; a lane suspected empty gets an entropy vote (shift or keep firing); spotted enemies by logic (infantry one block from reaching us, cavalry two blocks, else the densest block) |
 | **Swarm** | guns never advance; aimed fire at what the wave spots, blind fire at the back rows until powder drops under 30%, then sighted targets only |
 | **Rabble** | each gun crew's personality decides: reckless crews fire at anything, cowards hang back, clueless ones fire blind even with the enemy in sight, smart ones pick the weakest target and pull back from foot or horse next to them |

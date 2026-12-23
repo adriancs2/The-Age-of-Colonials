@@ -17,6 +17,7 @@ mod traits;
 use traits::AI_TRAITS;
 pub use marshal::marshal_plan_name;
 pub(crate) use marshal::MxStep;
+pub(crate) use strategist::StState;
 
 // ---------------------------------------------------------------------------------------------
 // AI battle script profiles (ported from battle_ai_lab.rs + General)
@@ -71,6 +72,18 @@ thread_local! {
     static GUN_VOTES: std::cell::RefCell<Vec<((u8, u32, u32), bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Notes from planners that only borrow the battle, flushed into the log by the caller.
     static PENDING_NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+type Votes = Vec<((u8, u32, u32), bool)>;
+
+/// The votes cast so far this turn: Strategist sets them aside while it plays battles forward, so
+/// a vote cast in an imagined battle never decides the real one.
+fn votes_get() -> Votes {
+    GUN_VOTES.with(|v| v.borrow().clone())
+}
+
+fn votes_set(x: Votes) {
+    GUN_VOTES.with(|v| *v.borrow_mut() = x);
 }
 
 /// Marshal gun in a salvo exchange with a better lane on offer: plan 1 stay and keep firing,
@@ -212,6 +225,16 @@ impl Battle {
             return self.fogged_ai(p, |b| b.ai_step_raw(p));
         }
         if style == 10 {
+            // General opening (Turn 1-2): reinforce reserve guns into enemy gun lanes first,
+            // then fire memory-based counter-battery volleys before scouts draw guns onto lone units.
+            if self.turn <= 2 && !mem_off() {
+                if self.auto_reinforce[(self.active - 1) as usize] && self.ai_reinforce(p) {
+                    return true;
+                }
+                if self.fogged_ai(p, |b| b.ai_memory_counter_battery(p)) {
+                    return true;
+                }
+            }
             // General scouts first and holds its guns until scouts have moved.
             return self.fogged_ai(p, |b| b.ai_step_raw(p) || b.ai_scout(p) || b.ai_blind_bombard(p));
         }
@@ -299,10 +322,31 @@ impl Battle {
             }
             let (id, y0) = (u.id, fwd(u.y));
             // furthest forward square, keeping to the unit's own column when possible
-            // cavalry keeps out of lanes where memory suspects unseen guns
+            // cavalry keeps out of lanes where memory suspects unseen guns (unless General's
+            // cavalry is already sitting in a shelled lane, in which case move out rather than freeze)
             let cav = u.kind == Kind::Cavalry;
-            let safe = |q: &(i32, i32)| !cav || mem_off() || self.mem_danger(p, team, self.block_of(q.0, q.1)) < 1.0;
-            if let Some((q, _)) = self.reachable(p, i).into_iter().filter(|(q, _)| safe(q)).max_by_key(|&((x, y), _)| (fwd(y), -(x - u.x).abs(), -x)) {
+            let style = self.ai_style_of(p, team);
+            let cur_danger = if cav && !mem_off() { self.mem_danger(p, team, self.block_of(u.x, u.y)) } else { 0.0 };
+            let safe = |q: &(i32, i32)| {
+                if !cav || mem_off() {
+                    return true;
+                }
+                let d = self.mem_danger(p, team, self.block_of(q.0, q.1));
+                d < 1.0 || (style == 10 && cur_danger >= 1.0 && d <= cur_danger)
+            };
+            if let Some((q, _)) = self
+                .reachable(p, i)
+                .into_iter()
+                .filter(|(q, _)| safe(q))
+                .max_by_key(|&((x, y), _)| {
+                    let d_pen = if cav && style == 10 && !mem_off() {
+                        -(self.mem_danger(p, team, self.block_of(x, y)) * 10.0) as i32
+                    } else {
+                        0
+                    };
+                    (fwd(y), d_pen, -(x - u.x).abs(), -x)
+                })
+            {
                 let gain = fwd(q.1) - y0;
                 if gain > 0 && best.map(|b| (gain, std::cmp::Reverse(id)) > (b.0, std::cmp::Reverse(b.1))).unwrap_or(true) {
                     best = Some((gain, id, q));
@@ -328,6 +372,14 @@ impl Battle {
         // General and Marshal only fire blind on evidence (memory of unseen guns, or a last
         // contact); the others keep their doctrine but no longer shell blocks they can see empty
         let on_evidence = style == 10 || style == 11;
+        // General powder guardrail: stop blind bombardment below 25% of starting powder
+        // (unless food is urgent) so it saves charges for sighted targets.
+        if style == 10 && !mem_off() && self.powder[(team - 1) as usize] >= 0 && self.powder_start[(team - 1) as usize] > 0 && self.mx_food_urgent(p, team).is_none() {
+            if self.powder[(team - 1) as usize] * 4 < self.powder_start[(team - 1) as usize] {
+                self.ai_note(|| "guns hold blind fire: powder under 25%, kept for visible targets".to_string());
+                return false;
+            }
+        }
         // Marshal rations powder: with few shots per gun left it stops guessing, then stops
         // firing blind altogether, saving the last charges for guns it can see
         let (mut may_guess, mut may_blind) = (true, true);
@@ -392,6 +444,56 @@ impl Battle {
             return false;
         }
         on_evidence && self.ai_occ_volley(p)
+    }
+
+    /// General's Turn 1-2 counter-battery: fire a coordinated blind volley in any lane where
+    /// battle memory has confirmed unseen enemy gun fire (`suspected` + `block_occ >= OCC_LEAVE`),
+    /// even if a scout spotted a single sparse enemy unit in that lane.
+    fn ai_memory_counter_battery(&mut self, p: &Params) -> bool {
+        let team = self.active;
+        if !self.fogged || mem_off() {
+            return false;
+        }
+        if self.powder[(team - 1) as usize] >= 0
+            && self.powder_start[(team - 1) as usize] > 0
+            && self.powder[(team - 1) as usize] * 4 < self.powder_start[(team - 1) as usize]
+        {
+            return false;
+        }
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            if u.team != team || u.kind != Kind::Artillery || !self.can_attack(p, i) {
+                continue;
+            }
+            // If a crowded visible block (4+ squares) is already in this lane, let aimed fire handle it.
+            let crowded_vis = self.targets(p, i).iter().any(|&t| {
+                let tb = self.block_of(self.units[t].x, self.units[t].y);
+                let occ: i32 = self
+                    .units
+                    .iter()
+                    .filter(|v| v.team != team && squares_at(v.kind, v.x, v.y).any(|(sx, sy)| self.block_of(sx, sy) == tb))
+                    .map(|v| v.kind.len())
+                    .sum();
+                occ >= 4
+            });
+            if crowded_vis {
+                continue;
+            }
+            let Some(blk) = self.ai_memory_target(p, i).filter(|&b| self.block_occ(team, b) >= super::memory::OCC_LEAVE) else {
+                continue;
+            };
+            let ids: Vec<u32> = (0..self.units.len())
+                .filter(|&k| {
+                    let v = &self.units[k];
+                    v.team == team && v.kind == Kind::Artillery && self.can_attack(p, k) && self.ai_blind_rows(p, k).iter().any(|r| r.0 == blk)
+                })
+                .map(|k| self.units[k].id)
+                .collect();
+            if !ids.is_empty() && self.do_blind_fire(p, &ids, blk).is_ok() {
+                return true;
+            }
+        }
+        false
     }
 
     /// Marshal's opening (turns 1-2) with no hit taken from unseen guns yet: the enemy guns
@@ -549,9 +651,9 @@ impl Battle {
             return true;
         }
         let style = self.ai_style_of(p, self.active);
-        // General first looks for a planned volley: move horse and foot into range
-        // of one enemy block, then fire them all together (Marshal has its own converging volley planner)
-        if style == 10 && self.ai_planned_volley(p) {
+        // General uses its occupancy-aware, trimmed volley planner (models art_slot_spread vs
+        // direct_hits, ranging bonus, powder efficiency, and post-volley mover survival).
+        if style == 10 && self.gen_planned_volley(p) {
             return true;
         }
         if style == 1 {
@@ -589,6 +691,7 @@ impl Battle {
     /// (3+ shooters, at least one moving in, worth firing) exists, it strikes the one holding the
     /// most enemy soldiers - a block volley hits every soldier in it - with the group value
     /// breaking ties. The movers step in, then everyone fires as one volley.
+    #[allow(dead_code)]
     pub(crate) fn ai_planned_volley(&mut self, p: &Params) -> bool {
         let team = self.active;
         let pool = self.pool().max(0) as usize;

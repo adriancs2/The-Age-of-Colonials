@@ -46,9 +46,15 @@ impl Battle {
             self.log.pop();
         }
         let ai = p.team(team, "ai") != 0;
-        let how = if ai && self.ai_style_of(p, team) == 11 {
+        let style = self.ai_style_of(p, team);
+        self.st_set_wave(team, vec![]);
+        let how = if ai && team == 2 && p.team(team, "ai_style") == 14 {
+            self.strategist_place(p, team)
+        } else if ai && style == 11 {
             self.marshal_place(p, team)
-        } else if ai && self.ai_style_of(p, team) == 3 && !super::gunline_old() {
+        } else if ai && style == 10 {
+            self.general_place(p, team)
+        } else if ai && style == 3 && !super::gunline_old() {
             self.gunline_place(p, team)
         } else {
             self.random_place(p, team)
@@ -113,6 +119,62 @@ impl Battle {
     /// Own units of `team` whose head stands in block `blk`.
     fn block_load(&self, team: u8, blk: (i32, i32)) -> usize {
         self.units.iter().filter(|u| u.team == team && self.block_of(u.x, u.y) == blk).count()
+    }
+
+    /// Strategist moving second: how much of the army stands under the enemy's opening shelling,
+    /// and in which row, is voted by entropy. A reserve unit enters row 1 for free and acts at
+    /// once, so an early place in row 1 gains nothing; only row 2 gives a row of extra reach.
+    /// Shelling hurts in proportion to what is on the field, so most plans deploy little; the
+    /// rest exist so that the enemy can never count on an empty row or an empty field.
+    /// Horse waits in reserve in most battles and starts in row 2 when it does deploy.
+    fn strategist_place(&mut self, p: &Params, team: u8) -> String {
+        // name, odds %, then shares deployed (low, high) of foot, horse and guns, chance of row 1
+        type Plan = (&'static str, usize, (f32, f32), (f32, f32), (f32, f32), f32);
+        const PLANS: [Plan; 5] = [
+            ("ghost", 25, (0.15, 0.25), (0.0, 0.0), (0.0, 0.0), 0.5),
+            ("forward guns", 30, (0.15, 0.35), (0.0, 0.2), (0.35, 0.5), 0.1),
+            ("split", 25, (0.3, 0.5), (0.0, 0.35), (0.15, 0.35), 0.5),
+            ("rear guard", 12, (0.3, 0.5), (0.0, 0.0), (0.15, 0.35), 0.8),
+            ("full show", 8, (0.5, 0.9), (0.3, 1.0), (0.5, 0.85), 0.5),
+        ];
+        let mut roll = ai_rand_below(PLANS.iter().map(|x| x.1).sum());
+        let mut plan = &PLANS[0];
+        for x in &PLANS {
+            plan = x;
+            if roll < x.1 {
+                break;
+            }
+            roll -= x.1;
+        }
+        let all: Vec<Unit> = self.reserve.iter().filter(|u| u.team == team).cloned().collect();
+        let (mut out, mut wait): (Vec<Unit>, Vec<Unit>) = (vec![], vec![]);
+        for (kind, (lo, hi)) in [(Kind::Infantry, plan.2), (Kind::Cavalry, plan.3), (Kind::Artillery, plan.4)] {
+            let mut v: Vec<Unit> = all.iter().filter(|u| u.kind == kind).cloned().collect();
+            Self::shuffle(&mut v);
+            let n = ((lo + (hi - lo) * ai_rand01()) * v.len() as f32).round() as usize;
+            wait.extend(v.split_off(n.min(v.len())));
+            out.append(&mut v);
+        }
+        // someone must hold the field, and the reserve limit must be kept
+        while !wait.is_empty() && (out.is_empty() || wait.len() > Self::reserve_cap(p, all.len())) {
+            out.push(wait.pop().unwrap());
+        }
+        let count = |k: Kind| out.iter().filter(|u| u.kind == k).count();
+        // second wave: a voted share of the foot stays out even after the battle begins, until
+        // Strategist calls it in (`st_wave_call`)
+        let foot = all.iter().filter(|u| u.kind == Kind::Infantry).count();
+        let share = match ai_rand_below(4) {
+            0 => 0.0,
+            1 => 0.2 + 0.1 * ai_rand01(),
+            _ => 0.4 + 0.2 * ai_rand01(),
+        };
+        let wave: Vec<u32> = wait.iter().filter(|u| u.kind == Kind::Infantry).take((share * foot as f32).round() as usize).map(|u| u.id).collect();
+        let how = format!("Strategist vote: {} ({} inf, {} cav, {} gun(s) on the field, {} held back), second wave of {} inf", plan.0, count(Kind::Infantry), count(Kind::Cavalry), count(Kind::Artillery), wait.len(), wave.len());
+        self.st_set_wave(team, wave);
+        let (horse, rest): (Vec<Unit>, Vec<Unit>) = out.into_iter().partition(|u| u.kind == Kind::Cavalry);
+        self.marshal_spread(p, team, &rest, plan.5);
+        self.marshal_spread(p, team, &horse, 0.0);
+        how
     }
 
     /// Marshal's mixed-strategy layout. Blind fire hits a whole block, so Marshal spreads out,
@@ -225,6 +287,198 @@ impl Battle {
             place_spread(self, id, &prefs);
         }
     }
+
+    /// General's structured deployment:
+    /// - Team 2 (moving second) holds back 2-3 guns and 25-40% of infantry so they dodge Team 1's
+    ///   opening bombardment and reinforce straight into active counter-battery lanes on Turn 1.
+    /// - Team 1 (moving first) deploys all guns for maximum opening salvo, holding 0-20% infantry.
+    /// - Cavalry deploys forward in row 2 (spread across lanes) for aggressive Turn-1/2 strikes.
+    /// - Guns spread evenly across all lanes (one per block first) with randomized row-1/row-2 split
+    ///   so enemy blind fire cannot predict a fixed row.
+    /// - Infantry fills the least-crowded blocks to minimize enemy artillery slot-spread damage.
+    fn general_place(&mut self, p: &Params, team: u8) -> String {
+        let mut res: Vec<Unit> = self.reserve.iter().filter(|u| u.team == team).cloned().collect();
+        let total = res.len();
+        let cap = Self::reserve_cap(p, total);
+        let lanes = (self.cols / self.bw).max(1) as usize;
+
+        let mut gun_ids: Vec<u32> = res.iter().filter(|u| u.kind == Kind::Artillery).map(|u| u.id).collect();
+        let mut inf_ids: Vec<u32> = res.iter().filter(|u| u.kind == Kind::Infantry).map(|u| u.id).collect();
+        Self::shuffle(&mut gun_ids);
+        Self::shuffle(&mut inf_ids);
+
+        // Team 2 holds at least 3 guns back (3 or 4 of 6) so half the battery dodges Team 1's
+        // Turn-1 opening bombardment and drops straight into enemy gun lanes on Turn 1-2.
+        let hold_guns = if team == 2 && gun_ids.len() >= 4 {
+            let max_hold = gun_ids.len().saturating_sub(2).min(cap);
+            let target = 3 + ai_rand_below(2); // 3 or 4
+            target.min(max_hold)
+        } else if team == 2 && gun_ids.len() >= 2 {
+            (gun_ids.len() - 1).min(cap)
+        } else {
+            0
+        };
+        let mut held: Vec<u32> = gun_ids.iter().copied().take(hold_guns).collect();
+
+        // Hold back infantry (keep cavalry deployed forward for aggression)
+        let inf_share = if team == 2 {
+            0.25 + 0.15 * ai_rand01()
+        } else {
+            0.20 * ai_rand01()
+        };
+        let rem_cap = cap.saturating_sub(held.len());
+        let hold_inf = ((inf_share * inf_ids.len() as f32).round() as usize).min(rem_cap);
+        held.extend(inf_ids.iter().copied().take(hold_inf));
+
+        res.retain(|u| !held.contains(&u.id));
+
+        let w1 = 0.30 + 0.40 * ai_rand01();
+        let block_row = |r: i32| -> i32 { if team == 1 { r - 1 } else { self.rows / self.bh - r } };
+        let r1: Vec<(i32, i32)> = (0..lanes as i32).map(|bx| (bx, block_row(1))).collect();
+        let r2: Vec<(i32, i32)> = (0..lanes as i32).map(|bx| (bx, block_row(2))).collect();
+        let squares_in = |b: &Self, blk: (i32, i32)| -> Vec<(i32, i32)> {
+            let mut v: Vec<(i32, i32)> = (blk.1 * b.bh..(blk.1 + 1) * b.bh)
+                .flat_map(|y| (blk.0 * b.bw..(blk.0 + 1) * b.bw).map(move |x| (x, y)))
+                .collect();
+            Self::shuffle(&mut v);
+            v
+        };
+
+        // 1) Guns: balance across lanes first, then one per block, row drawn with w1
+        let mut guns: Vec<u32> = res.iter().filter(|u| u.kind == Kind::Artillery).map(|u| u.id).collect();
+        Self::shuffle(&mut guns);
+        for id in guns {
+            let (first, second) = if ai_rand01() < w1 { (&r1, &r2) } else { (&r2, &r1) };
+            let lane_guns = |b: &Self, bx: i32| b.units.iter().filter(|u| u.team == team && u.kind == Kind::Artillery && b.block_of(u.x, u.y).0 == bx).count();
+            let blk_guns = |b: &Self, blk: (i32, i32)| b.units.iter().filter(|u| u.team == team && u.kind == Kind::Artillery && b.block_of(u.x, u.y) == blk).count();
+            let mut order: Vec<(usize, usize, usize, usize, (i32, i32))> = vec![];
+            for (rank, list) in [first, second].into_iter().enumerate() {
+                let mut l = list.clone();
+                Self::shuffle(&mut l);
+                for (k, blk) in l.into_iter().enumerate() {
+                    order.push((lane_guns(self, blk.0), blk_guns(self, blk), rank, k, blk));
+                }
+            }
+            order.sort();
+            for (_, _, _, _, blk) in order {
+                let sq = squares_in(self, blk);
+                if self.place_first(p, id, &sq) {
+                    break;
+                }
+            }
+        }
+
+        // 2) Cavalry: Team 1 deploys forward in row 2 for initiative; Team 2 deploys in row 1
+        //    so Turn-1 advance lands at row 6 (outside Team 1's Turn-2 carbine range) and counter-strikes Turn 2.
+        let mut cavs: Vec<u32> = res.iter().filter(|u| u.kind == Kind::Cavalry).map(|u| u.id).collect();
+        Self::shuffle(&mut cavs);
+        let cav_prefs = if team == 1 { [&r2, &r1] } else { [&r1, &r2] };
+        for id in cavs {
+            let mut order: Vec<(usize, usize, usize, (i32, i32))> = vec![];
+            for (rank, list) in cav_prefs.into_iter().enumerate() {
+                let mut l = list.clone();
+                Self::shuffle(&mut l);
+                for (k, blk) in l.into_iter().enumerate() {
+                    order.push((self.block_load(team, blk), rank, k, blk));
+                }
+            }
+            order.sort();
+            for (_, _, _, blk) in order {
+                let sq = squares_in(self, blk);
+                if self.place_first(p, id, &sq) {
+                    break;
+                }
+            }
+        }
+
+        // 3) Infantry: spread evenly into least-crowded blocks across rows 1-2.
+        //    When Team 2 holds 3+ guns for Turn 1-2 deployment, prefer row 2 for infantry so
+        //    row-1 blocks keep free 2-square columns for the incoming reserve guns.
+        let mut infs: Vec<u32> = res.iter().filter(|u| u.kind == Kind::Infantry).map(|u| u.id).collect();
+        Self::shuffle(&mut infs);
+        for id in infs {
+            let (first, second) = if team == 2 && hold_guns >= 3 {
+                (&r2, &r1)
+            } else if ai_rand01() < w1 {
+                (&r1, &r2)
+            } else {
+                (&r2, &r1)
+            };
+            let mut order: Vec<(usize, usize, usize, (i32, i32))> = vec![];
+            for (rank, list) in [first, second].into_iter().enumerate() {
+                let mut l = list.clone();
+                Self::shuffle(&mut l);
+                for (k, blk) in l.into_iter().enumerate() {
+                    order.push((self.block_load(team, blk), rank, k, blk));
+                }
+            }
+            order.sort();
+            for (_, _, _, blk) in order {
+                let sq = squares_in(self, blk);
+                if self.place_first(p, id, &sq) {
+                    break;
+                }
+            }
+        }
+
+        format!("General spread: {} inf + {} gun(s) held back, row-1 weight {:.0}%", hold_inf, hold_guns, w1 * 100.0)
+    }
+
+    /// General's aggressive reinforcement:
+    /// - Reserve guns ALWAYS enter first (full gun deploy on Turn 1-2!) straight into lanes
+    ///   where Team 1's guns fired (memory counter-battery) or visible targets stand,
+    ///   concentrating into heavy enemy gun lanes to fire immediate multi-gun volleys.
+    /// - Reserve foot/horse enter by Turn 2 (or Turn 1 if an enemy is within reach / losses occur),
+    ///   spreading into the least-crowded row-1 blocks.
+    fn general_reinforce_one(&mut self, p: &Params, team: u8) -> bool {
+        let t = (team - 1) as usize;
+        let res: Vec<Unit> = self.reserve.iter().filter(|u| u.team == team).cloned().collect();
+        if res.is_empty() {
+            return false;
+        }
+        let field = self.units.iter().filter(|u| u.team == team).count();
+        let lost = self.start_count[t].saturating_sub(field + res.len());
+        let has_res_guns = res.iter().any(|u| u.kind == Kind::Artillery);
+        let commit_ic = !has_res_guns && (self.turn >= 2 || field == 0 || lost > 0);
+
+        let mut best: Option<(i32, u32, (i32, i32))> = None;
+        for u in &res {
+            for (x, y) in self.deploy_slots(p, u.id) {
+                let blk = self.block_of(x, y);
+                let crowd = self.block_load(team, blk) as i32;
+                let score = if u.kind == Kind::Artillery {
+                    let seen = self.targets_from(p, team, u.kind, x, y).len() as i32;
+                    let sus = if super::mem_off() {
+                        0.0
+                    } else {
+                        self.mem[t].suspected(blk.0, self.turn).map(|x| x.0).unwrap_or(0.0)
+                    };
+                    let lane_own_guns = self.units.iter().filter(|v| v.team == team && v.kind == Kind::Artillery && self.block_of(v.x, v.y).0 == blk.0).count() as i32;
+                    let blk_guns = self.units.iter().filter(|v| v.team == team && v.kind == Kind::Artillery && self.block_of(v.x, v.y) == blk).count() as i32;
+                    // Match or outnumber enemy guns in their heaviest firing lane for Turn 1-2 counter-battery
+                    let base = if seen > 0 {
+                        55 + seen * 5
+                    } else if sus >= 0.5 {
+                        35 + (sus * 8.0) as i32 - (lane_own_guns - sus.ceil() as i32).max(0) * 6
+                    } else {
+                        15 - lane_own_guns * 4
+                    };
+                    base - blk_guns * 3 - crowd
+                } else if commit_ic {
+                    15 - crowd * 3
+                } else {
+                    0
+                };
+                if score > 0 && best.map(|b| score > b.0).unwrap_or(true) {
+                    best = Some((score, u.id, (x, y)));
+                }
+            }
+        }
+        match best {
+            Some((_, id, (x, y))) => self.deploy(p, id, x, y).is_ok(),
+            None => false,
+        }
+    }
     /// Auto reinforce for the active team (once per turn, as many units as slots allow): a gun when a
     /// row-1 slot has an enemy in its lane; infantry/cavalry when the field is empty, losses
     /// reach `reserve_commit_loss`, the guns are unscreened or the enemy has more inf+cav.
@@ -319,6 +573,9 @@ impl Battle {
     fn reinforce_one(&mut self, p: &Params, team: u8, committed: &mut bool) -> bool {
         if p.team(team, "ai") != 0 && self.ai_style_of(p, team) == 11 && !super::mem_off() {
             return self.marshal_reinforce_one(p, team);
+        }
+        if p.team(team, "ai") != 0 && self.ai_style_of(p, team) == 10 {
+            return self.general_reinforce_one(p, team);
         }
         if p.team(team, "ai") != 0 && self.ai_style_of(p, team) == 3 && !super::gunline_old() {
             if let Some(r) = self.gunline_reinforce_one(p, team) {

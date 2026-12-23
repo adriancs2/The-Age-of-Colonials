@@ -249,12 +249,65 @@ Details and formulas: `ARTILLERY.md`.
 ### Strategist (style 14)
 
 Marshal's situation calculators and plan generators, but instead of an equal-odds entropy vote it
-plays every candidate plan forward (3 sample games each, on copies of its own fogged view, the
-rest of its turn plus the enemy's reply with the enemy modelled as Marshal) and runs the plan that
-scores best. Anything that improves how Marshal builds or runs plans improves Strategist too;
-changes to Marshal's vote do not carry over. Its think takes about a second in the browser; it now
-starts once the animations have finished, so nothing on screen is skipped.
+plays every candidate plan forward and picks among the best. Anything that improves how Marshal
+builds or runs plans improves Strategist too; changes to Marshal's vote do not carry over.
 
+**Rework of 2026-12-23.** The Elo table in section 1 was made before it.
+
+- **Fair guessed worlds.** Each decision draws 3 worlds, and every plan is played in the same 3.
+  Enemies known to be alive but out of sight are placed where memory suspects them, and both sides
+  act under fog. Before, unseen guns did not exist in the look-ahead, the imagined enemy saw our
+  whole army, and its real reserve and memory were left in the copies.
+- **Evasive plans** (HUD: "Evade & Regroup"): fall back out of reach, sidestep threatened lanes,
+  save the wounded, hide the guns from spotters. Chosen in about 14% of searches.
+- **Entropy vote among near-equals.** Plans within 0.6 of the best score (an infantry unit is worth
+  about 5.5) go to a hardware-entropy vote, about 27% of searches. Clearly worse plans stay out.
+- **Enemy recognition.** It keeps a belief about which script it is fighting, from enemies in
+  sight, how far they advanced, damage taken and gun shots heard, and draws the imagined enemy from
+  it. The top guess is right about 75% of the time against Marshal but only about 27% against the
+  others (10% would be chance), so it is a hint, not knowledge.
+- **Position** counts a little in the score: strength each side stands to lose to nearby threats.
+- **Votes stay apart.** Gun votes cast in imagined battles no longer decide the real one.
+
+| Test (hardware-entropy AI rolls, seeded combat dice) | Before | After |
+|---|---|---|
+| All ten other scripts, both sides, 200 battles each | 177 (88.5%) | **184 (92%)** |
+| of these: the nine scripts below Marshal, 180 battles | 163 | 173 |
+| of these: Marshal, 20 battles | 14 | 11 |
+| Six strongest scripts, moving second, 60 battles each | 39 | 46 |
+| Old against new Strategist, 48 battles | 22 | 26 |
+
+Taken together a modest gain, not proven beyond doubt; the Marshal pairing needs a larger sample.
+
+Tried and not kept: committing to one whole-turn plan (131 of 288 against the old version, and no
+better when it searched again after each volley), 12 samples instead of 3, a deeper look-ahead, and
+a "stop here" option (15 of 48). Re-deciding after each manoeuvre with the real dice beats a plan
+fixed in advance.
+
+**Voted deployment, moving second (2026-12-24, from play-testing).** A reserve unit enters row 1 for
+free and acts at once, so an early place in row 1 only adds a turn under shelling; row 2 buys one
+row of reach. Strategist as team 2 therefore votes how much to deploy and where:
+
+| Plan | Odds | On the field (of 12 foot, 6 horse, 6 guns) | Chance of row 1 |
+|---|---|---|---|
+| Ghost | 25% | 2-3 foot | 50% |
+| Forward guns | 30% | 2-4 foot, 0-1 horse, 2-3 guns | 10% |
+| Split | 25% | 4-6 foot, 0-2 horse, 1-2 guns | 50% |
+| Rear guard | 12% | 4-6 foot, 1-2 guns | 80% |
+| Full show | 8% | 6-11 foot, 2-6 horse, 3-5 guns | 50% |
+
+Deployed horse goes to row 2 when it fits. As team 1 it still uses Marshal's layout.
+
+**Second wave.** The same vote keeps some foot out after the battle begins: none (25%), 2-4 (25%) or
+5-7 (50%) of 12, as far as the plan left them in reserve. The rest of the reserve enters on the
+first turn. From turn 2 the wave is called in when a lane's enemy guns stayed quiet for a whole
+turn with our men in their reach (it then prefers that lane), when the front line is thin, when
+the enemy is at our two rows, when food runs short, or by turn 7.
+
+Strategist against itself, team 2 wins: 1 of 3 with the voted deployment alone, 2 of 3 with the
+second wave added. Far too few to prove a gain; team 2 won about 1 in 4 of these before.
+**Speed.** Parameter lookup is hashed and builds its keys without allocating; seeded battles are
+unchanged line for line and ran about 2.7 times faster in the timing test.
 ### Gunline (style 3), rebuilt
 
 - **Deployment**: 3 guns per lane (one block each), lanes and primary row by entropy; team 2 holds

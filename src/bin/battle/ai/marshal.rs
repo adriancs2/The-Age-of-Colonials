@@ -52,6 +52,7 @@ pub const MARSHAL_PLAN_NAMES: &[&str] = &[
     "Hold & Skirmish",
     "Gun Hunt",
     "All-Out Press",
+    "Evade & Regroup",
 ];
 
 pub fn marshal_plan_name(kind: i32) -> &'static str {
@@ -74,6 +75,8 @@ enum PlanKind {
     HoldSkirmish = 7,
     GunHunt = 8,
     AllOutPress = 9,
+    /// Strategist only (see `st_evasions`).
+    Evade = 10,
 }
 
 /// One concrete step inside a precomputed tactical plan.
@@ -180,7 +183,7 @@ impl Battle {
             1.0
         };
         let k = a.kind.key();
-        let (lo, hi) = (p.get(&format!("{k}_acc_min")), p.get(&format!("{k}_acc_max")));
+        let (lo, hi) = (p.cat(&[k, "_acc_min"]), p.cat(&[k, "_acc_max"]));
         let fall = p.get("acc_falloff") * (bdist(p, ab, vb) - 1).max(0) as f32;
         const N: usize = 8;
         let mut sum = 0.0;
@@ -394,7 +397,7 @@ impl Battle {
 
     /// Combined threat at block `blk` for a unit of `team`/`kind`: visible enemy threat plus
     /// unseen gun danger from battle memory.
-    fn mx_total_danger(&self, p: &Params, team: u8, kind: Kind, blk: (i32, i32)) -> f32 {
+    pub(crate) fn mx_total_danger(&self, p: &Params, team: u8, kind: Kind, blk: (i32, i32)) -> f32 {
         let vis = self.ai_threat(p, team, kind, blk);
         let mem = if super::mem_off() { 0.0 } else { self.mem_danger(p, team, blk) * 5.5 };
         vis + mem
@@ -431,6 +434,9 @@ impl Battle {
     pub(crate) fn mx_march_out(&mut self, p: &Params) -> bool {
         if self.winner.is_some() {
             return false;
+        }
+        if self.is_strategist(p, self.active) {
+            self.st_new_turn(p);
         }
         // If we already have queued steps from an active multi-step plan, run the next step!
         if self.mx_step_queued(p) {
@@ -538,12 +544,17 @@ impl Battle {
             }
         }
 
+        if strategist {
+            for (label, steps) in self.st_evasions(p) {
+                unique.push(CandidatePlan { kind: PlanKind::Evade, label, steps, priority_tier: 3 });
+            }
+        }
         self.mx_vote_and_step(p, unique)
     }
 
     /// Execute the next queued step of the currently voted plan, or clear the queue if invalidated
     /// (e.g. target destroyed, blocked in fog, or out of pool).
-    fn mx_step_queued(&mut self, p: &Params) -> bool {
+    pub(crate) fn mx_step_queued(&mut self, p: &Params) -> bool {
         let a = (self.active - 1) as usize;
         while !self.mx_queue[a].is_empty() {
             let step = self.mx_queue[a].remove(0);
@@ -563,11 +574,14 @@ impl Battle {
             return false;
         }
         let rollout = candidates.len() > 1 && self.is_strategist(p, self.active);
+        let mut scores = String::new();
         let pick_ix = if candidates.len() == 1 {
             0
         } else if rollout {
             let plans: Vec<Vec<MxStep>> = candidates.iter().map(|c| c.steps.clone()).collect();
-            self.st_pick(p, &plans)
+            let (pick, how) = self.st_pick(p, &plans);
+            scores = how;
+            pick
         } else {
             ai_rand_below(candidates.len())
         };
@@ -592,7 +606,7 @@ impl Battle {
                 .map(|(idx, pl)| format!("plan {}: {}", idx + 1, pl.describe(self)))
                 .collect();
             let method = if rollout {
-                format!("rollout search picked plan {} of {}", pick_ix + 1, candidates.len())
+                format!("rollout search picked plan {} of {}; {scores}", pick_ix + 1, candidates.len())
             } else if candidates.len() > 1 {
                 format!("entropy vote picked plan {} of {}", pick_ix + 1, candidates.len())
             } else {
@@ -626,7 +640,7 @@ impl Battle {
         let fwd_y = |y: i32| if team == 1 { y } else { -y };
 
         // First: foot and horse reserves. Offer up to 2 least-crowded entry columns for entropy variety.
-        let ic_res: Vec<&Unit> = self.reserve.iter().filter(|u| u.team == team && u.kind != Kind::Artillery).collect();
+        let ic_res: Vec<&Unit> = self.reserve.iter().filter(|u| u.team == team && u.kind != Kind::Artillery && !self.st_waits(u.id)).collect();
         if let Some(u) = ic_res.first() {
             let slots = self.deploy_slots(p, u.id);
             if !slots.is_empty() {
@@ -634,7 +648,7 @@ impl Battle {
                 for &(x, y) in &slots {
                     let blk = self.block_of(x, y);
                     let crowd = self.units.iter().filter(|v| v.team == team && self.block_of(v.x, v.y) == blk).count() as f32;
-                    let sc = -crowd + 0.01 * fwd_y(y) as f32;
+                    let sc = -crowd + 0.01 * fwd_y(y) as f32 + self.st_wave_pull(blk.0);
                     if let Some(existing) = by_blk.iter_mut().find(|b| b.1 == blk) {
                         if sc > existing.0 {
                             *existing = (sc, blk, (x, y));
@@ -816,7 +830,7 @@ impl Battle {
                     cand.push((self.mx_volley_value(p, sit.team, &[(i, ub)], tb), i, ub, None));
                     continue;
                 }
-                let after = p.i(&format!("{}_attack_after_move", u.kind.key())) != 0;
+                let after = p.cati(&[u.kind.key(), "_attack_after_move"]) != 0;
                 // Artillery has budget 1 (cannot move and fire); foot/horse can move in and fire.
                 if u.kind == Kind::Artillery || u.attacks > 0 || !after || self.travel_left(p, i) <= 0 || self.moves_left(p, i) < 2 {
                     continue;

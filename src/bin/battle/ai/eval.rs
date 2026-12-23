@@ -50,7 +50,7 @@ impl Battle {
             .filter(|&j| {
                 let eb = self.ai_blk(j);
                 let d = (eb.0 - at.0).abs() + (eb.1 - at.1).abs();
-                (eb.0 == at.0 || eb.1 == at.1) && d >= lo && d <= hi
+                Self::art_line_ok(p, at, eb) && d >= lo && d <= hi
             })
             .count() as i32
     }
@@ -61,8 +61,8 @@ impl Battle {
         let base = (off - def).max(p.i("min_damage")) as f32;
         let d = (ab.0 - db.0).abs() + (ab.1 - db.1).abs();
         let fall = p.get("acc_falloff") * (d - 1).max(0) as f32;
-        let lo = p.get(&format!("{}_acc_min", ak.key())) - fall;
-        let hi = p.get(&format!("{}_acc_max", ak.key())) - fall;
+        let lo = p.cat(&[ak.key(), "_acc_min"]) - fall;
+        let hi = p.cat(&[ak.key(), "_acc_max"]) - fall;
         let span = (hi - lo).max(1.0);
         if hi <= 0.0 {
             return 0.0;
@@ -87,7 +87,7 @@ impl Battle {
                 Kind::Cavalry => d <= p.i("cav_travel") + p.i("cav_range"),
                 Kind::Artillery => {
                     let (lo, hi) = Self::range(p, e);
-                    (eb.0 == at.0 || eb.1 == at.1) && d >= lo && d <= hi
+                    Self::art_line_ok(p, eb, at) && d >= lo && d <= hi
                 }
             };
             if ok {

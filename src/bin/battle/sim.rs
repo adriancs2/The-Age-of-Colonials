@@ -165,13 +165,57 @@ impl Params {
         Params { vals: DEFAULTS.iter().map(|d| d.1).collect() }
     }
     pub fn index(k: &str) -> Option<usize> {
-        DEFAULTS.iter().position(|d| d.0 == k)
+        // open-addressed FNV table built once; the first entry of a repeated key wins, as before
+        const SZ: usize = 4096;
+        static T: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+        let h = |k: &str| k.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        let slot = |k: &str| { let v = h(k); ((v ^ (v >> 32)) as usize) & (SZ - 1) };
+        let t = T.get_or_init(|| {
+            let mut t = vec![u16::MAX; SZ];
+            for (i, d) in DEFAULTS.iter().enumerate() {
+                let mut j = slot(d.0);
+                while t[j] != u16::MAX && DEFAULTS[t[j] as usize].0 != d.0 {
+                    j = (j + 1) & (SZ - 1);
+                }
+                if t[j] == u16::MAX {
+                    t[j] = i as u16;
+                }
+            }
+            t
+        });
+        let mut j = slot(k);
+        loop {
+            let i = t[j];
+            if i == u16::MAX {
+                return None;
+            }
+            if DEFAULTS[i as usize].0 == k {
+                return Some(i as usize);
+            }
+            j = (j + 1) & (SZ - 1);
+        }
     }
     pub fn get(&self, k: &str) -> f32 {
         Self::index(k).map(|i| self.vals[i]).unwrap_or(0.0)
     }
     pub fn i(&self, k: &str) -> i32 {
         self.get(k).round() as i32
+    }
+    /// `get` of the concatenated `parts`, built on the stack (no allocation).
+    pub fn cat(&self, parts: &[&str]) -> f32 {
+        let mut buf = [0u8; 64];
+        let mut n = 0;
+        for s in parts {
+            buf[n..n + s.len()].copy_from_slice(s.as_bytes());
+            n += s.len();
+        }
+        std::str::from_utf8(&buf[..n]).map(|k| self.get(k)).unwrap_or(0.0)
+    }
+    pub fn cati(&self, parts: &[&str]) -> i32 {
+        self.cat(parts).round() as i32
+    }
+    pub fn dig(n: i32) -> &'static str {
+        ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"][n.clamp(0, 9) as usize]
     }
     pub fn set(&mut self, k: &str, v: f32) -> bool {
         match Self::index(k) {
@@ -208,7 +252,7 @@ impl Params {
         }
     }
     pub fn team(&self, team: u8, k: &str) -> i32 {
-        self.i(&format!("t{team}_{k}"))
+        self.cati(&["t", Self::dig(team as i32), "_", k])
     }
     pub fn level(&self, team: u8) -> i32 {
         self.team(team, "level").clamp(1, 4)
@@ -340,6 +384,8 @@ pub struct Battle {
     pub ai_plan: [(u32, i32); 2],
     /// Marshal AI: remaining queued steps of the currently voted multi-step candidate plan.
     pub(crate) mx_queue: [Vec<ai::MxStep>; 2],
+    /// Strategist (style 14) per team: what it believes about the enemy's script.
+    pub(crate) st: [ai::StState; 2],
     /// Block where each team last actually saw an enemy, kept across turns of fog for the
     /// Marshal blind-fire doctrine (see `ai::ai_blind_target`).
     last_contact: [Option<(i32, i32)>; 2],
@@ -468,7 +514,7 @@ impl Battle {
         let bh = p.i("block_h").max(1);
         let by_block = p.i("move_by_block") != 0;
         let range_blocks = p.i("range_in_blocks") != 0;
-        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], last_contact: [None, None], mx_master: [0, 0], rabble_trait: vec![], rabble_mood: vec![], gl: [GlState::default(); 2], ranging: vec![], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
+        let mut b = Battle { cols, rows, bw, bh, by_block, range_blocks, units: vec![], turn: 1, active: 1, pool: [0, 0], winner: None, win_reason: String::new(), powder: [-1; 2], powder_start: [-1; 2], food: [-1; 2], food_start: [-1; 2], eat_per: [1; 2], nat: [NationTraits::NONE; 2], art_cost: Self::powder_cost(p, Kind::Artillery), powder_low_at: [None; 2], log: vec![], reserve: vec![], deploying: false, auto_reinforce: [false; 2], placed_turn: [0; 2], auto_turn: [0; 2], start_count: [0; 2], ai_plan: [(0, -1); 2], mx_queue: [vec![], vec![]], st: Default::default(), last_contact: [None, None], mx_master: [0, 0], rabble_trait: vec![], rabble_mood: vec![], gl: [GlState::default(); 2], ranging: vec![], fogged: false, acts: vec![], mem: Default::default(), record: false, views: Default::default(), view_mark: 0, blind_volley: false, explain: false, ai_hold: vec![] };
         let depth = p.i("deploy_rows").clamp(1, rows / 2);
         let mut id = 1;
         for team in [1u8, 2] {
@@ -629,7 +675,7 @@ impl Battle {
     pub fn stats(p: &Params, team: u8, kind: Kind) -> (i32, i32, i32) {
         let l = p.level(team);
         let k = kind.key();
-        (p.i(&format!("{k}_lv{l}_hp")), p.i(&format!("{k}_lv{l}_off")), p.i(&format!("{k}_lv{l}_def")))
+        (p.cati(&[k, "_lv", Params::dig(l), "_hp"]), p.cati(&[k, "_lv", Params::dig(l), "_off"]), p.cati(&[k, "_lv", Params::dig(l), "_def"]))
     }
     /// Starting charges for a unit of `kind` (-1 = unlimited when powder is not tracked).
     pub fn pouch(p: &Params, kind: Kind) -> i32 {
@@ -707,10 +753,10 @@ impl Battle {
         match u.kind {
             Kind::Artillery => {
                 let g = p.team(u.team, "gunpowder").clamp(1, 4);
-                (p.i("art_min_range"), p.i(&format!("art_range_g{g}")))
+                (p.i("art_min_range"), p.cati(&["art_range_g", Params::dig(g)]))
             }
             // in block mode a musket/carbine can also hit an enemy sharing the block (distance 0)
-            k => (if p.i("range_in_blocks") != 0 { 0 } else { 1 }, p.i(&format!("{}_range", k.key())).max(1)),
+            k => (if p.i("range_in_blocks") != 0 { 0 } else { 1 }, p.cati(&[k.key(), "_range"]).max(1)),
         }
     }
     pub fn damage(p: &Params, a: &Unit, d: &Unit) -> i32 {
@@ -730,16 +776,16 @@ impl Battle {
     }
     /// Max travel quota per turn for `kind`.
     pub fn travel_max(p: &Params, kind: Kind) -> i32 {
-        p.i(&format!("{}_travel", kind.key())).max(0)
+        p.cati(&[kind.key(), "_travel"]).max(0)
     }
     /// Squares or blocks the unit may still travel this turn.
     pub fn travel_left(&self, p: &Params, i: usize) -> i32 {
         let u = &self.units[i];
         let k = u.kind.key();
-        if self.winner.is_some() || u.team != self.active || (u.attacks > 0 && p.i(&format!("{k}_move_after_attack")) == 0) {
+        if self.winner.is_some() || u.team != self.active || (u.attacks > 0 && p.cati(&[k, "_move_after_attack"]) == 0) {
             return 0;
         }
-        let mut left = (p.i(&format!("{k}_travel")) - u.traveled).min(p.i(&format!("{k}_budget")) - u.spent);
+        let mut left = (p.cati(&[k, "_travel"]) - u.traveled).min(p.cati(&[k, "_budget"]) - u.spent);
         if p.i("travel_costs_pool") != 0 {
             left = left.min(self.pool());
         }
@@ -749,11 +795,11 @@ impl Battle {
     pub fn attacks_left(&self, p: &Params, i: usize) -> i32 {
         let u = &self.units[i];
         let k = u.kind.key();
-        if self.winner.is_some() || u.team != self.active || (u.traveled > 0 && p.i(&format!("{k}_attack_after_move")) == 0) {
+        if self.winner.is_some() || u.team != self.active || (u.traveled > 0 && p.cati(&[k, "_attack_after_move"]) == 0) {
             return 0;
         }
-        (p.i(&format!("{k}_attacks")) - u.attacks)
-            .min(p.i(&format!("{k}_budget")) - u.spent)
+        (p.cati(&[k, "_attacks"]) - u.attacks)
+            .min(p.cati(&[k, "_budget"]) - u.spent)
             .min(self.pool())
             .max(0)
     }
@@ -762,7 +808,7 @@ impl Battle {
     }
     pub fn moves_left(&self, p: &Params, i: usize) -> i32 {
         let u = &self.units[i];
-        (p.i(&format!("{}_budget", u.kind.key())) - u.spent).max(0)
+        (p.cati(&[u.kind.key(), "_budget"]) - u.spent).max(0)
     }
     /// Coordinated volley enhancement `(acc_bonus_pct, dmg_mult)` for `n` simultaneous shooters.
     pub fn volley_bonuses(p: &Params, n: usize) -> (f32, f32) {
@@ -1671,6 +1717,7 @@ impl Battle {
         self.ai_hold = v.ai_hold.clone();
         self.ai_plan = v.ai_plan;
         self.mx_queue = v.mx_queue;
+        self.st = v.st;
         self.auto_turn = v.auto_turn;
         self.last_contact = v.last_contact;
         self.mx_master = v.mx_master;
@@ -1834,7 +1881,7 @@ impl Battle {
             self.pool[(u.team - 1) as usize] -= cost;
             self.placed_turn[(u.team - 1) as usize] += 1;
             if p.i("place_acts_immediately") == 0 {
-                u.spent = p.i(&format!("{}_budget", u.kind.key())).max(1);
+                u.spent = p.cati(&[u.kind.key(), "_budget"]).max(1);
             }
         }
         let m = format!("T{} {} #{} {} ({x},{y}){}", u.team, u.kind.name(), u.id, if self.deploying { "deployed at" } else { "enters the field at" }, if cost > 0 { format!(" [-{cost}]") } else { String::new() });
@@ -2031,6 +2078,41 @@ mod tests {
     }
 
     #[test]
+    fn strategist_votes_its_team_2_deployment_and_uses_both_rows() {
+        let mut p = Params::defaults();
+        for t in [1, 2] {
+            p.set(&format!("t{t}_ai"), 1.0);
+            p.set(&format!("t{t}_ai_style"), 14.0);
+        }
+        seed_rng(4);
+        let (mut plans, mut row1, mut row2) = (std::collections::HashSet::new(), 0, 0);
+        for _ in 0..120 {
+            let mut b = Battle::new(&p);
+            b.begin_deployment();
+            b.auto_place(&p, 2).unwrap();
+            let l = b.log.iter().find(|l| l.contains("Strategist vote")).expect("vote in the log").clone();
+            plans.insert(l.split("vote: ").nth(1).unwrap().split(" (").next().unwrap().to_string());
+            let field: Vec<&Unit> = b.units.iter().filter(|u| u.team == 2).collect();
+            assert!(!field.is_empty());
+            assert_eq!(field.len() + b.reserve.iter().filter(|u| u.team == 2).count(), 24);
+            row1 += field.iter().filter(|u| b.row_of(2, u.y) == 1).count();
+            row2 += field.iter().filter(|u| b.row_of(2, u.y) == 2).count();
+        }
+        assert_eq!(plans.len(), 5, "{plans:?}");
+        assert!(row1 > 100 && row2 > 100, "neither row may be a safe bet: {row1} / {row2}");
+    }
+
+    #[test]
+    fn hashed_parameter_lookup_matches_the_table() {
+        for d in DEFAULTS {
+            assert_eq!(Params::index(d.0), DEFAULTS.iter().position(|x| x.0 == d.0), "{}", d.0);
+        }
+        assert_eq!(Params::index("no_such_key"), None);
+        let p = Params::defaults();
+        assert_eq!(p.cat(&["inf", "_lv", Params::dig(4), "_hp"]), p.get("inf_lv4_hp"));
+    }
+
+    #[test]
     fn horse_entering_a_block_gets_a_column_from_free_alignment() {
         let p = Params::defaults();
         // block (0,1) = squares x 0-2, y 2-3: four infantry leave (0,3) and (1,2) free, no free column
@@ -2170,6 +2252,7 @@ mod tests {
             auto_turn: [0; 2],
             start_count: [0; 2],
             ai_plan: [(0, -1); 2],
+            st: Default::default(),
             mx_queue: [vec![], vec![]],
             last_contact: [None, None],
             mx_master: [0, 0],
